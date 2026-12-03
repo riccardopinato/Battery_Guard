@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ads/privacy_options_tile.dart';
+import '../widgets/factory_legal_information_tile.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/charge_protection.dart';
 import '../models/device_battery_profile.dart';
@@ -413,6 +414,8 @@ class SettingsScreen extends StatelessWidget {
                 title: Text(l10n.localOnly),
                 subtitle: Text(l10n.localOnlyBody),
               ),
+              const Divider(height: 1),
+              const FactoryLegalInformationTile(),
               if (!controller.premium.isPro)
                 const PrivacyOptionsTile(),
               const Divider(height: 1),
