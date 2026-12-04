@@ -24,6 +24,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Assert exact source checkout
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+
+      - name: Checkout SHA-pinned Factory Release Kit validator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: riccardopinato/App-Factory-Core
+          ref: b2ccbf651e27dcd27055e1bde00853df1e972a10
+          path: .factory-release-kit
+          persist-credentials: false
+
+      - name: Check release manifest structure (not Play certification)
+        run: python3 .factory-release-kit/release-kit/v1/check_manifest.py release-kit/manifest.json
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -184,6 +204,40 @@ jobs:
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
             /tmp/battery_guard_premium-arm64-v8a-release.apk
 
+      - name: Capture Phase 3 Free and Premium Test SDK/permission evidence
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          OUT="/tmp/battery_guard_phase3"
+          mkdir -p "$OUT"
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -V | tail -n 1)"
+          test -x "$AAPT2"
+          "$AAPT2" dump permissions /tmp/battery_guard_free/app-arm64-v8a-release.apk > "$OUT/APK_FREE_PERMISSIONS.txt"
+          "$AAPT2" dump permissions /tmp/battery_guard_premium-arm64-v8a-release.apk > "$OUT/APK_PREMIUM_TEST_PERMISSIONS.txt"
+          REPORT="$(find build/app android/app -type f -path '*/outputs/logs/manifest-merger-release-report.txt' -print -quit 2>/dev/null || true)"
+          if [ -n "$REPORT" ]; then
+            cp "$REPORT" "$OUT/MANIFEST_MERGER_RELEASE.txt"
+            MERGER_STATUS="CAPTURED"
+          else
+            printf '%s\n' 'NOT_VERIFIED: release merger report not found' > "$OUT/MANIFEST_MERGER_MISSING.txt"
+            MERGER_STATUS="NOT_VERIFIED"
+          fi
+          (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon) > "$OUT/GRADLE_RELEASE_RUNTIME.txt"
+          {
+            echo "source_sha=$(git rev-parse HEAD)"
+            echo "workflow_sha=$GITHUB_SHA"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "free_variant=INTERNAL_FREE_ARM64"
+            echo "premium_variant=INTERNAL_PREMIUM_TEST_ARM64"
+            echo "merger_report=$MERGER_STATUS"
+            echo "merger_report_scope=last_release_build_before_bundle"
+            echo "data_safety=NOT_VERIFIED"
+            echo "store_ready=NOT_VERIFIED"
+          } > "$OUT/PROVENANCE.txt"
+
       - name: Prepare and verify INTERNAL bundle
         if: github.ref == 'refs/heads/main'
         shell: bash
@@ -205,6 +259,7 @@ jobs:
           cp /tmp/battery_guard_premium-arm64-v8a-release.apk "$PREMIUM_APK"
           cp /tmp/battery_guard_free/app-release.aab "$FREE_AAB"
           cp pubspec.lock release/pubspec.lock
+          cp -R /tmp/battery_guard_phase3 release/phase3
           cp -R build/symbols-free/. release/symbols-free/
           cp -R build/symbols-premium/. release/symbols-premium/
 
