@@ -1,4 +1,4 @@
-# Google Play Data Safety — Draft for v1.1.7
+# Google Play Data Safety — working draft for Battery Guard 1.8.x
 
 This is a preparation aid. The final declaration must be reconciled with the exact production AAB and the current Play Console questionnaire.
 
@@ -21,7 +21,7 @@ Pro is a non-consumable Google Play purchase. Pro removes Battery Guard ad place
 Battery Guard does not intentionally share battery history, Battery Health Lab estimates or Charge Doctor measurements with advertisers.
 
 ## Backup
-Android Auto Backup is disabled. v1.1.7 also provides explicit legacy backup and Android 12+ data-extraction rules that exclude app files, databases, SharedPreferences, external app data and device-protected equivalents from cloud backup and device transfer.
+Android Auto Backup is disabled. The older v1.1.7 release also provided explicit legacy backup and Android 12+ data-extraction rules that exclude app files, databases, SharedPreferences, external app data and device-protected equivalents from cloud backup and device transfer.
 
 Status: **DRAFT — NOT FINAL PLAY DECLARATION**.
 
@@ -55,3 +55,7 @@ The exact production provider, its privacy/terms and the final Play Data Safety 
 
 Charge-protection capability detection, target, live battery readback and verification state are processed locally. OEM/system settings are opened through Android intents where available. Battery Guard does not send charge-limit state to its own backend.
 
+
+## Source reconciliation — 09/12/2026
+
+Il `pubspec.yaml` verificato sul `main@86666e9678ecd2765283d263f05b0190b3b9afb1` dichiara `1.8.1+27` (non 1.1.7); gli aggiornamenti di Device Intelligence e lookup online sono descritti sopra. Nessun questionario Google Play compilato o validato automaticamente. Il servizio FGS `specialUse` e la prova filmata sono dettagliati in [PLAY_FGS_SPECIAL_USE_DRAFT.md](PLAY_FGS_SPECIAL_USE_DRAFT.md).
