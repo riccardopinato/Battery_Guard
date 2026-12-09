@@ -28,3 +28,7 @@ La modalità standard valida la struttura **senza dichiarare la release pronta**
 CI Android/Flutter, AppLab, QA fisica e Google Play mantengono autorità separate.
 
 Baseline del repository prima dell'adozione: `1343f09d21ace8adf3976b3fd347183f38e5ab68`. Non usare tale SHA come prova di runtime o release.
+
+## Operatore Google Play — FGS (09/12/2026)
+
+[Bozza dichiarazione e piano video specialUse](../PLAY_FGS_SPECIAL_USE_DRAFT.md). Il contenuto prepara l'adempimento, non dimostra l'idoneità Play, il comportamento fisico né la firma di produzione.

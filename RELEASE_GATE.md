@@ -1,4 +1,4 @@
-# Release Gate — Battery Guard 1.8.0
+# Release Gate — Battery Guard 1.8.x (source snapshot 1.8.1+27)
 
 ## Automated source/build gates
 - Flutter gen-l10n: required
