@@ -10,9 +10,10 @@ const _sourceName = 'Phone Specs API (community)';
 const _sourceUrl = 'https://github.com/rinehartwang1979/phone-specs-api';
 
 Future<DeviceBatteryProfile> lookupDeviceBatteryProfile(
-  DeviceIdentity identity,
-) async {
-  if (identity.lookupQuery.isEmpty) {
+  DeviceIdentity identity, {
+  Future<dynamic> Function(Uri)? readJson,
+}) async {
+  if (identity.lookupQuery.isEmpty || _normalize(identity.model) == 'unknown') {
     return DeviceBatteryProfile(
       identity: identity,
       status: DeviceSpecLookupStatus.notFound,
@@ -23,8 +24,9 @@ Future<DeviceBatteryProfile> lookupDeviceBatteryProfile(
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 8);
+  final fetch = readJson ?? (Uri uri) => _getJson(client, uri);
   try {
-    final marketingName = await _resolveMarketingName(client, identity);
+    final marketingName = await _resolveMarketingName(fetch, identity);
     final queries = <String>{
       if (marketingName != null && marketingName.isNotEmpty)
         '${identity.manufacturer} $marketingName'.trim(),
@@ -35,7 +37,8 @@ Future<DeviceBatteryProfile> lookupDeviceBatteryProfile(
     }.where((value) => value.trim().isNotEmpty).toList(growable: false);
 
     Map<String, dynamic>? best;
-    var bestScore = -1;
+    var bestScore = 0;
+    var receivedSearchResponse = false;
     for (final query in queries) {
       final searchUri = Uri.https(
         _host,
@@ -44,7 +47,9 @@ Future<DeviceBatteryProfile> lookupDeviceBatteryProfile(
       );
       dynamic searchJson;
       try {
-        searchJson = await _getJson(client, searchUri);
+        searchJson = await fetch(searchUri);
+        if (searchJson is! Map && searchJson is! List) continue;
+        receivedSearchResponse = true;
       } catch (_) {
         continue;
       }
@@ -65,7 +70,10 @@ Future<DeviceBatteryProfile> lookupDeviceBatteryProfile(
       if (bestScore >= 100) break;
     }
 
-    if (best == null || bestScore < 35) {
+    if (!receivedSearchResponse) {
+      throw const HttpException('No usable search response');
+    }
+    if (best == null) {
       return DeviceBatteryProfile(
         identity: identity,
         status: DeviceSpecLookupStatus.notFound,
@@ -76,17 +84,14 @@ Future<DeviceBatteryProfile> lookupDeviceBatteryProfile(
       );
     }
 
-    final candidateText = _candidateText(best);
-    final expectedName = _normalize(marketingName ?? identity.model);
-    final exactMatch = expectedName.isNotEmpty &&
-        _normalize(candidateText).contains(expectedName);
+    final exactMatch = bestScore == 100;
     dynamic details = best;
 
     final id = _readId(best);
     if (id != null && id.isNotEmpty) {
       try {
         final detailUri = Uri.https(_host, '/api/v1/specs/$id');
-        details = await _getJson(client, detailUri);
+        details = await fetch(detailUri);
       } catch (_) {
         details = best;
       }
@@ -164,6 +169,7 @@ Future<DeviceBatteryProfile> lookupDeviceBatteryProfile(
 
 Future<dynamic> _getJson(HttpClient client, Uri uri) async {
   final request = await client.getUrl(uri);
+  request.followRedirects = false;
   request.headers
     ..set(HttpHeaders.acceptHeader, 'application/json')
     ..set(HttpHeaders.userAgentHeader, 'BatteryGuard/1.8');
@@ -171,7 +177,10 @@ Future<dynamic> _getJson(HttpClient client, Uri uri) async {
   if (response.statusCode < 200 || response.statusCode >= 300) {
     throw HttpException('HTTP ${response.statusCode}', uri: uri);
   }
-  final body = await utf8.decoder.bind(response).join();
+  final body = await utf8.decoder
+      .bind(response)
+      .join()
+      .timeout(const Duration(seconds: 10));
   return jsonDecode(body);
 }
 
@@ -196,26 +205,36 @@ int _scoreCandidate(
   DeviceIdentity identity, {
   String? marketingName,
 }) {
-  final haystack = _normalize(_candidateText(map));
-  var score = 0;
-  final model = _normalize(identity.model);
-  final marketing = _normalize(marketingName ?? '');
-  final manufacturer = _normalize(identity.manufacturer);
-  final brand = _normalize(identity.brand);
-
-  if (marketing.isNotEmpty && haystack.contains(marketing)) score += 120;
-  if (model.isNotEmpty && haystack.contains(model)) score += 100;
-  if (manufacturer.isNotEmpty && haystack.contains(manufacturer)) score += 30;
-  if (brand.isNotEmpty && haystack.contains(brand)) score += 20;
-
-  final tokens = <String>{
-    ...marketing.split(' '),
-    ...model.split(' '),
-  };
-  for (final token in tokens) {
-    if (token.length >= 2 && haystack.contains(token)) score += 5;
+  // Never score manufacturer + brand twice, accept an opaque record ID,
+  // or label a different variant (e.g. Pixel 8 Pro) as an exact match.
+  final makes = {_normalize(identity.manufacturer), _normalize(identity.brand)}
+    ..remove('');
+  Set<String> variants(String raw) {
+    final name = _normalize(raw);
+    return {
+      name,
+      for (final make in makes)
+        if (name.startsWith('$make ')) name.substring(make.length + 1),
+    }..remove('');
   }
-  return score;
+
+  final providerBrand = map['brand'] ?? map['manufacturer'];
+  if (providerBrand is String &&
+      providerBrand.trim().isNotEmpty &&
+      makes.isNotEmpty &&
+      !makes.contains(_normalize(providerBrand))) {
+    return 0;
+  }
+  final names = <String>{
+    for (final key in ['model', 'model_name', 'name', 'title', 'device'])
+      if (map[key] is String) ...variants(map[key] as String),
+  }..removeAll(makes);
+  if (names.intersection(variants(identity.model)).isNotEmpty) return 100;
+  if (marketingName != null &&
+      names.intersection(variants(marketingName)).isNotEmpty) {
+    return 80; // A mapped name alone is not an exact Android model code.
+  }
+  return 0;
 }
 
 bool _looksLikePhoneRecord(Map<String, dynamic> map) {
@@ -226,7 +245,7 @@ bool _looksLikePhoneRecord(Map<String, dynamic> map) {
 }
 
 Future<String?> _resolveMarketingName(
-  HttpClient client,
+  Future<dynamic> Function(Uri) fetch,
   DeviceIdentity identity,
 ) async {
   final model = identity.model.trim();
@@ -234,7 +253,7 @@ Future<String?> _resolveMarketingName(
 
   try {
     final uri = Uri.https(_deviceMapHost, _deviceMapPath);
-    final json = await _getJson(client, uri);
+    final json = await fetch(uri);
     if (json is! Map) return null;
 
     dynamic raw = json[model] ?? json[model.toUpperCase()];
@@ -257,32 +276,12 @@ Future<String?> _resolveMarketingName(
   return null;
 }
 
-String _candidateText(Map<String, dynamic> map) {
-  final parts = <String>[];
-  for (final key in const [
-    'name',
-    'model',
-    'title',
-    'brand',
-    'manufacturer',
-    'device',
-    'slug',
-    'id',
-    '_id',
-  ]) {
-    final value = map[key];
-    if (value != null) parts.add(value.toString());
-  }
-  if (parts.isEmpty) parts.add(jsonEncode(map));
-  return parts.join(' ');
-}
-
 String _displayName(Map<String, dynamic> map) {
-  for (final key in const ['name', 'title', 'model']) {
+  for (final key in const ['name', 'title', 'model_name', 'model']) {
     final value = map[key]?.toString().trim();
     if (value != null && value.isNotEmpty) return value;
   }
-  return _candidateText(map);
+  return '';
 }
 
 String? _readId(Map<String, dynamic> map) {
@@ -334,16 +333,27 @@ _CapacityResult? _extractCapacity(dynamic node) {
         pathLower.contains('capacity');
     if (!relevant) return;
 
+    // Cycle life, voltage and charging current are not battery capacity.
+    // Unlabelled numbers are valid only in specific capacity fields.
+    final key = pathLower.split('/').last.replaceAll(RegExp('[^a-z]'), '');
+    final capacityField = const {
+      'battery', 'batterycapacity', 'capacity', 'capacitymah', 'mah',
+      'batterycapacitymah', 'nominal', 'typical', 'rated',
+      'nominalcapacity', 'typicalcapacity', 'ratedcapacity',
+      'nominalcapacitymah', 'typicalcapacitymah', 'ratedcapacitymah',
+    }.contains(key) && (pathLower.contains('battery') || key.endsWith('mah'));
     final values = <int>[];
-    if (value is num) {
+    if (capacityField && value is num && value.isFinite) {
       values.add(value.round());
     } else if (value is String) {
+      if (capacityField && RegExp(r'^\d{3,5}$').hasMatch(value.trim())) {
+        values.add(int.parse(value.trim()));
+      }
       for (final match in RegExp(
-        r'(\d{3,5})(?:\s*mah)?',
+        r'(?:^|[^\d.,-])(\d{3,5})\s*mah\b',
         caseSensitive: false,
       ).allMatches(value)) {
-        final parsed = int.tryParse(match.group(1)!);
-        if (parsed != null) values.add(parsed);
+        values.add(int.parse(match.group(1)!));
       }
     }
 

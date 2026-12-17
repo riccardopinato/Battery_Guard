@@ -167,6 +167,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Retain same-repository QA debug APK (not INTERNAL or Store)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot/battery-guard-qa-store-c09'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: BatteryGuard-QA-debug-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: |
+            build/app/outputs/flutter-apk/app-debug.apk
+            build/p2-dex-evidence/dex-report.json
+          if-no-files-found: error
+          retention-days: 5
+
       - name: Upload resolved lockfile
         uses: actions/upload-artifact@v4
         with:

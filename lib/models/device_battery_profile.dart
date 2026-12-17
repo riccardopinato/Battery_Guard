@@ -66,14 +66,14 @@ class DeviceIdentity {
     return values.isEmpty ? 'Android device' : values.join(' ');
   }
 
-  String get lookupQuery => [
-        manufacturer,
-        brand,
-        model,
-        product,
-        sku,
-        odmSku,
-      ].where((value) => value.trim().isNotEmpty).join(' ').trim();
+  // Only the disclosed make/model may leave the device. Product, SKU and
+  // ODM SKU stay available to the local capability view, never to the API.
+  String get lookupQuery {
+    if (model.trim().isEmpty) return '';
+    return {manufacturer.trim(), brand.trim(), model.trim()}
+        .where((part) => part.isNotEmpty)
+        .join(' ');
+  }
 }
 
 enum DeviceSpecLookupStatus {

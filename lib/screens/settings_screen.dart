@@ -184,7 +184,7 @@ class SettingsScreen extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.travel_explore_rounded),
                   title: Text(l10n.detectBatterySpecsOnline),
-                  subtitle: Text(l10n.detectBatterySpecsBody),
+                  subtitle: Text(l10n.onlineLookupPrivacy),
                   trailing: controller.deviceProfileLoading
                       ? const SizedBox.square(
                           dimension: 22,
@@ -218,7 +218,7 @@ class SettingsScreen extends StatelessWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.privacy_tip_outlined),
-                  title: Text(l10n.onlineLookupPrivacy),
+                  title: Text(l10n.detectBatterySpecsBody),
                   subtitle: Text(l10n.deviceIdentityBody),
                 ),
               ] else

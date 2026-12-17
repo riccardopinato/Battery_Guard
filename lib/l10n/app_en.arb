@@ -605,7 +605,7 @@
   "batterySpecLookupError": "The online specs lookup failed. Try again when connected.",
   "useForHealthLab": "Use in Health Lab",
   "deviceSpecsProOnly": "Live phone and battery-spec lookup is available with Pro.",
-  "onlineLookupPrivacy": "The lookup sends the non-unique phone make/model to the selected specs provider only when you request it.",
+  "onlineLookupPrivacy": "Only on request: jsDelivr supplies the model list. Phone Specs API receives your phone make and model. Both see your IP address.",
   "chargeProtectionTitle": "Charge protection",
   "chargeProtectionBody": "Choose a 70–100% target. Battery Guard only reports charging stopped after observing the phone still plugged in and no longer charging.",
   "chargeProtectionProOnly": "Charge Protection is available with Pro.",

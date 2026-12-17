@@ -605,7 +605,7 @@
   "batterySpecLookupError": "Die Online-Suche ist fehlgeschlagen. Mit Verbindung erneut versuchen.",
   "useForHealthLab": "In Health Lab übernehmen",
   "deviceSpecsProOnly": "Live-Suche nach Geräte- und Akkudaten ist mit Pro verfügbar.",
-  "onlineLookupPrivacy": "Die Suche sendet die nicht eindeutige Marke/das Modell nur auf deine Anforderung an den Datenanbieter.",
+  "onlineLookupPrivacy": "Nur auf Anfrage: jsDelivr liefert die Modellliste. Die Phone Specs API erhält Marke und Modell. Beide sehen deine IP-Adresse.",
   "chargeProtectionTitle": "Ladeschutz",
   "chargeProtectionBody": "Wähle 70–100 %. Battery Guard bestätigt einen Ladestopp erst, wenn das Gerät weiterhin angeschlossen ist, aber nicht mehr lädt.",
   "chargeProtectionProOnly": "Ladeschutz ist mit Pro verfügbar.",
