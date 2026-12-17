@@ -605,7 +605,7 @@
   "batterySpecLookupError": "La recherche en ligne a échoué. Réessayez avec une connexion.",
   "useForHealthLab": "Utiliser dans Health Lab",
   "deviceSpecsProOnly": "La recherche en direct du téléphone et de la batterie est disponible avec Pro.",
-  "onlineLookupPrivacy": "La recherche envoie marque/modèle non uniques au fournisseur uniquement lorsque vous la demandez.",
+  "onlineLookupPrivacy": "À votre demande uniquement : jsDelivr fournit la liste des modèles. Phone Specs API reçoit la marque et le modèle. Les deux voient votre adresse IP.",
   "chargeProtectionTitle": "Protection de charge",
   "chargeProtectionBody": "Choisissez une cible de 70 à 100 %. Battery Guard confirme l'arrêt seulement après avoir observé le téléphone branché mais ne chargeant plus.",
   "chargeProtectionProOnly": "La protection de charge est disponible avec Pro.",

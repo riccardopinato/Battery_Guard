@@ -68,7 +68,7 @@ class MonitoringService : Service() {
         runtimePrefs.edit()
             .putLong("lastServiceStopAt", System.currentTimeMillis())
             .apply()
-        samplingHandler.removeCallbacks(samplingRunnable)
+        samplingHandler.removeCallbacksAndMessages(null)
         if (registered) {
             try {
                 unregisterReceiver(receiver)
@@ -142,12 +142,19 @@ class MonitoringService : Service() {
             if (attempt["commandSent"] == true) {
                 samplingHandler.postDelayed(
                     {
-                        ChargeProtectionManager.observe(
-                            context = this,
-                            snapshot = BatteryInfoReader.read(this),
-                            enabled = true,
-                            targetLevel = config.targetLevel,
-                        )
+                        val current = MonitoringPreferences.get(this)
+                        if (
+                            current.enabled &&
+                            current.chargeProtectionEnabled &&
+                            current.targetLevel == config.targetLevel
+                        ) {
+                            ChargeProtectionManager.observe(
+                                context = this,
+                                snapshot = BatteryInfoReader.read(this),
+                                enabled = current.chargeProtectionEnabled,
+                                targetLevel = current.targetLevel,
+                            )
+                        }
                     },
                     2_000L,
                 )
