@@ -8,6 +8,15 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      sign_internal:
+        description: Build persistently signed INTERNAL artifacts
+        type: boolean
+        default: false
+      deploy_web:
+        description: Deploy the web preview
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -167,7 +176,7 @@ jobs:
           retention-days: 3
 
       - name: Require persistent INTERNAL signing
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -205,7 +214,7 @@ jobs:
           echo "SIGNING_CERT_SHA256=$ACTUAL_CERT_SHA256" >> "$GITHUB_ENV"
 
       - name: Build FREE ARM64 APK and AAB
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
         shell: bash
         run: |
           set -euxo pipefail
@@ -230,7 +239,7 @@ jobs:
             /tmp/battery_guard_free/app-release.aab
 
       - name: Build PREMIUM TEST ARM64 APK
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
         shell: bash
         run: |
           set -euxo pipefail
@@ -248,7 +257,7 @@ jobs:
             /tmp/battery_guard_premium-arm64-v8a-release.apk
 
       - name: Capture Phase 3 Free and Premium Test SDK/permission evidence
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
         shell: bash
         run: |
           set -euo pipefail
@@ -282,7 +291,7 @@ jobs:
           } > "$OUT/PROVENANCE.txt"
 
       - name: Prepare and verify INTERNAL bundle
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
         shell: bash
         run: |
           set -euxo pipefail
@@ -375,7 +384,7 @@ jobs:
           )
 
       - name: Upload INTERNAL evidence bundle
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
         uses: actions/upload-artifact@v4
         with:
           name: Battery-Guard-INTERNAL-${{ github.sha }}
@@ -385,7 +394,7 @@ jobs:
 
 
   deploy-web:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_web
     needs: build-android
     runs-on: ubuntu-latest
     permissions:
