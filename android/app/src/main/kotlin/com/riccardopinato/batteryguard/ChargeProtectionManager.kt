@@ -3,10 +3,14 @@ package com.riccardopinato.batteryguard
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 
 object ChargeProtectionManager {
-    private const val FILE = "battery_guard_charge_protection_runtime"
+    private val tracker = ChargeProtectionVerificationPolicy.Tracker()
+    private var commandSentAtWall = 0L
+    private var commandSentAtElapsed: Long? = null
+    private var commandTarget = -1
 
     fun capability(context: Context): Map<String, Any> {
         val manufacturer = Build.MANUFACTURER.orEmpty().trim()
@@ -66,6 +70,7 @@ object ChargeProtectionManager {
         }
     }
 
+    @Synchronized
     fun applyLimit(context: Context, targetLevel: Int): Map<String, Any> {
         val target = targetLevel.coerceIn(70, 100)
         val capability = capability(context)
@@ -90,11 +95,11 @@ object ChargeProtectionManager {
             adapterId = capability["adapterId"]?.toString().orEmpty(),
         )
         if (commandSent) {
-            context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-                .edit()
-                .putLong("lastCommandSentAt", System.currentTimeMillis())
-                .putInt("lastCommandTarget", target)
-                .apply()
+            val now = SystemClock.elapsedRealtime()
+            tracker.recordCommand(target, capability["adapterId"]?.toString().orEmpty(), now)
+            commandSentAtWall = System.currentTimeMillis()
+            commandSentAtElapsed = now
+            commandTarget = target
         }
 
         return linkedMapOf(
@@ -105,134 +110,72 @@ object ChargeProtectionManager {
         )
     }
 
+    @Synchronized
+    fun invalidateEvidence() {
+        tracker.reset()
+        commandSentAtWall = 0L
+        commandSentAtElapsed = null
+        commandTarget = -1
+    }
+
+    @Synchronized
     fun observe(
         context: Context,
         snapshot: Map<String, Any>,
         enabled: Boolean,
         targetLevel: Int,
+        liveBatteryEvent: Boolean = false,
     ): Map<String, Any> {
         val target = targetLevel.coerceIn(70, 100)
-        val level = (snapshot["level"] as? Number)?.toInt() ?: -1
-        val isCharging = snapshot["isCharging"] as? Boolean ?: false
-        val isPlugged = snapshot["isPlugged"] as? Boolean ?: false
-        val now = System.currentTimeMillis()
-
-        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        val previousObservedAt = prefs.getLong("observedAt", 0L)
-        val previous = if (previousObservedAt > 0L) {
-            ChargeProtectionVerificationPolicy.PreviousObservation(
-                enabled = prefs.getBoolean("enabled", false),
-                targetLevel = prefs.getInt("targetLevel", -1),
-                level = prefs.getInt("observedLevel", -1),
-                isPlugged = prefs.getBoolean("observedIsPlugged", false),
-                isCharging = prefs.getBoolean("observedIsCharging", false),
-                observedAt = previousObservedAt,
-                verification = prefs.getString(
-                    "verification",
-                    "pending",
-                ) ?: "pending",
-            )
-        } else {
-            null
-        }
-
-        val commandSentAt = prefs.getLong("lastCommandSentAt", 0L)
-        val command = if (commandSentAt > 0L) {
-            ChargeProtectionVerificationPolicy.CommandEvidence(
-                sentAt = commandSentAt,
-                targetLevel = prefs.getInt("lastCommandTarget", -1),
-            )
-        } else {
-            null
-        }
-
+        val sample = BatteryInfoReader.protectionSample(snapshot)
+        val now = SystemClock.elapsedRealtime()
         val capability = capability(context)
-        val verificationMode = verificationModeForTarget(
-            capability = capability,
-            targetLevel = target,
-        )
-        val verification = ChargeProtectionVerificationPolicy.evaluate(
+        val verificationMode = verificationModeForTarget(capability, target)
+        val decision = tracker.observe(
             enabled = enabled,
             targetLevel = target,
-            level = level,
-            isPlugged = isPlugged,
-            isCharging = isCharging,
-            capabilityMode = verificationMode,
-            now = now,
-            previous = previous,
-            command = command,
+            mode = verificationMode,
+            adapterId = capability["adapterId"]?.toString().orEmpty(),
+            nowElapsedMs = now,
+            sample = sample,
+            liveEvent = liveBatteryEvent,
         )
-
-        val previousVerifiedAt = prefs.getLong("verifiedAt", 0L)
-        val verifiedAt = when {
-            verification != "verified_stopped" -> 0L
-            previous?.verification == "verified_stopped" &&
-                previousVerifiedAt > 0L -> previousVerifiedAt
-            else -> now
+        val freshCommand = enabled && verificationMode == "direct_control" &&
+            target == commandTarget && commandSentAtElapsed?.let {
+                now >= it && now - it <= 15_000L
+            } == true && decision.verification in setOf("still_charging", "verified_stopped")
+        if (!freshCommand) {
+            commandSentAtElapsed = null
+            commandSentAtWall = 0L
+            commandTarget = -1
         }
-
-        prefs.edit()
-            .putBoolean("enabled", enabled)
-            .putInt("targetLevel", target)
-            .putString("verification", verification)
-            .putString("verificationMode", verificationMode)
-            .putInt("observedLevel", level)
-            .putBoolean("observedIsCharging", isCharging)
-            .putBoolean("observedIsPlugged", isPlugged)
-            .putLong("observedAt", now)
-            .putLong("verifiedAt", verifiedAt)
-            .apply()
-
-        return state(context, target)
+        return linkedMapOf(
+            "enabled" to enabled,
+            "targetLevel" to target,
+            "verification" to decision.verification,
+            "verificationMode" to verificationMode,
+            "observedLevel" to (sample.level ?: -1),
+            "observedIsCharging" to (snapshot["isCharging"] == true),
+            "observedIsPlugged" to (sample.plugCode != null && sample.plugCode != 0),
+            "observedAt" to sample.receivedWallMs,
+            "verifiedAt" to decision.verifiedAtWallMs,
+            "verificationValidForMs" to decision.verificationValidForMs,
+            "commandSent" to freshCommand,
+            "commandSentAt" to commandSentAtWall,
+            "requiresUserAction" to (enabled && capability["mode"] == "system_setting"),
+        )
     }
 
     fun state(context: Context, targetLevel: Int): Map<String, Any> {
         val config = MonitoringPreferences.get(context)
-        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        val capability = capability(context)
-        val target = targetLevel.coerceIn(70, 100)
-        val commandSentAt = prefs.getLong("lastCommandSentAt", 0L)
-        val commandTarget = prefs.getInt("lastCommandTarget", -1)
-        val verificationMode = verificationModeForTarget(
-            capability = capability,
-            targetLevel = target,
-        )
-
-        return linkedMapOf(
-            "enabled" to config.chargeProtectionEnabled,
-            "targetLevel" to target,
-            "verification" to
-                (prefs.getString(
-                    "verification",
-                    if (config.chargeProtectionEnabled) "pending" else "disabled",
-                ) ?: "pending"),
-            "verificationMode" to verificationMode,
-            "observedLevel" to prefs.getInt("observedLevel", -1),
-            "observedIsCharging" to
-                prefs.getBoolean("observedIsCharging", false),
-            "observedIsPlugged" to
-                prefs.getBoolean("observedIsPlugged", false),
-            "observedAt" to prefs.getLong("observedAt", 0L),
-            "verifiedAt" to prefs.getLong("verifiedAt", 0L),
-            "commandSent" to
-                (commandSentAt > 0L && commandTarget == target),
-            "commandSentAt" to commandSentAt,
-            "requiresUserAction" to (
-                config.chargeProtectionEnabled &&
-                    ((capability["mode"] as? String) == "system_setting")
-                ),
-        )
-    }
-
-    fun verifyNow(context: Context): Map<String, Any> {
-        val config = MonitoringPreferences.get(context)
         return observe(
-            context = context,
-            snapshot = BatteryInfoReader.read(context),
-            enabled = config.chargeProtectionEnabled,
-            targetLevel = config.targetLevel,
+            context, BatteryInfoReader.read(context),
+            config.chargeProtectionEnabled, targetLevel,
         )
     }
+
+    fun verifyNow(context: Context): Map<String, Any> =
+        state(context, MonitoringPreferences.get(context).targetLevel)
 
     fun openSystemBatterySettings(context: Context): Boolean {
         val intents = listOf(

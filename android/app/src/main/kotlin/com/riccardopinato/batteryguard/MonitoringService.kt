@@ -28,16 +28,22 @@ class MonitoringService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val snapshot = BatteryInfoReader.read(
-                context,
-                if (intent.action == Intent.ACTION_BATTERY_CHANGED) intent else null,
-            )
-            processSnapshot(snapshot)
+            val batteryEvent = intent.action == Intent.ACTION_BATTERY_CHANGED
+            if (intent.action == Intent.ACTION_POWER_CONNECTED ||
+                intent.action == Intent.ACTION_POWER_DISCONNECTED
+            ) {
+                ChargeProtectionManager.invalidateEvidence()
+                ChargingSessionStore.invalidateOemPauseEvidence()
+            }
+            val snapshot = BatteryInfoReader.read(context, if (batteryEvent) intent else null)
+            processSnapshot(snapshot, liveBatteryEvent = batteryEvent && !isInitialStickyBroadcast)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        ChargeProtectionManager.invalidateEvidence()
+        ChargingSessionStore.invalidateOemPauseEvidence()
         runtimePrefs.edit()
             .putLong("lastServiceStartAt", System.currentTimeMillis())
             .remove("lastStartFailureAt")
@@ -65,6 +71,8 @@ class MonitoringService : Service() {
     }
 
     override fun onDestroy() {
+        ChargeProtectionManager.invalidateEvidence()
+        ChargingSessionStore.invalidateOemPauseEvidence()
         runtimePrefs.edit()
             .putLong("lastServiceStopAt", System.currentTimeMillis())
             .apply()
@@ -94,7 +102,7 @@ class MonitoringService : Service() {
         registered = true
     }
 
-    private fun processSnapshot(snapshot: Map<String, Any>) {
+    private fun processSnapshot(snapshot: Map<String, Any>, liveBatteryEvent: Boolean = false) {
         val config = MonitoringPreferences.get(this)
         if (!config.enabled) return
 
@@ -126,6 +134,7 @@ class MonitoringService : Service() {
             snapshot = snapshot,
             enabled = config.chargeProtectionEnabled,
             targetLevel = config.targetLevel,
+            liveBatteryEvent = liveBatteryEvent,
         )
         val protectionCapability = ChargeProtectionManager.capability(this)
         if (
@@ -166,6 +175,7 @@ class MonitoringService : Service() {
             context = this,
             snapshot = snapshot,
             targetLevel = config.targetLevel,
+            liveBatteryEvent = liveBatteryEvent,
         )
 
         if (sessionUpdate.adaptiveTemperatureAlert) {
