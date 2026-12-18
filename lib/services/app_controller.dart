@@ -946,14 +946,25 @@ class AppController extends ChangeNotifier {
     ActiveChargeTest active,
     BatterySnapshot value,
   ) {
-    // Android reports signed net battery current. A negative current is a
-    // discharge observation, even if an external power source is attached.
-    if (!_isChargeDoctorSampleFromActiveSource(active, value) ||
-        !_hasChargeDoctorMeasurement(value) ||
-        (active.observations.isNotEmpty &&
-            !value.timestamp.isAfter(active.observations.last.timestamp))) {
+    if (!_isChargeDoctorSampleFromActiveSource(active, value)) return false;
+    final previous =
+        active.observations.isEmpty ? null : active.observations.last;
+    final latest = active.latestMeasurementTimestamp ?? previous?.timestamp;
+    if (latest != null && !value.timestamp.isAfter(latest)) return false;
+    active.latestMeasurementTimestamp = value.timestamp;
+
+    // A negative net current or unavailable telemetry is not a measurement.
+    // Keep the break so the next valid point does not imply continuous charge.
+    if (!_hasChargeDoctorMeasurement(value)) {
+      active.hasRejectedMeasurement = true;
       return false;
     }
+
+    final continuesPrevious = previous != null &&
+        !active.hasRejectedMeasurement &&
+        value.timestamp.difference(previous.timestamp) <=
+            _chargeDoctorSampleInterval * 2;
+    active.hasRejectedMeasurement = false;
 
     final power = value.powerW;
     final current = value.currentMa;
@@ -974,6 +985,7 @@ class AppController extends ChangeNotifier {
         currentMa: current,
         voltageV: voltage,
         temperatureC: temperature,
+        continuesPrevious: continuesPrevious,
       ),
     );
     return true;
@@ -1009,7 +1021,9 @@ class AppController extends ChangeNotifier {
     for (var index = 1; index < active.observations.length; index++) {
       final gap = active.observations[index].timestamp
           .difference(active.observations[index - 1].timestamp);
-      if (gap > Duration.zero && gap <= _chargeDoctorSampleInterval * 2) {
+      if (active.observations[index].continuesPrevious &&
+          gap > Duration.zero &&
+          gap <= _chargeDoctorSampleInterval * 2) {
         covered += gap;
       }
     }
@@ -1030,6 +1044,7 @@ class AppController extends ChangeNotifier {
             temperatureC: sample.temperatureC,
             voltageV: sample.voltageV,
             powerW: sample.powerW,
+            continuesPrevious: sample.continuesPrevious,
           ),
       ],
     );

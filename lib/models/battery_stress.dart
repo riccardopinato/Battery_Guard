@@ -12,6 +12,7 @@ class BatteryStressSample {
     this.powerW,
     this.isPlugged,
     this.isCharging,
+    this.continuesPrevious = true,
   });
 
   final DateTime timestamp;
@@ -24,6 +25,8 @@ class BatteryStressSample {
   // Curve points always pass the recorded states explicitly.
   final bool? isPlugged;
   final bool? isCharging;
+  // Certain consumers know a sampling or telemetry break occurred.
+  final bool continuesPrevious;
 }
 
 class BatteryStressAnalysis {
@@ -112,6 +115,7 @@ class BatteryStressAnalysis {
       // Neither side of an ambiguous timestamp is allowed to support exposure.
       if (gap <= Duration.zero ||
           gap > maxGap ||
+          !current.continuesPrevious ||
           timestampCounts[previous.timestamp.microsecondsSinceEpoch] != 1 ||
           timestampCounts[current.timestamp.microsecondsSinceEpoch] != 1 ||
           previous.isPlugged == false ||

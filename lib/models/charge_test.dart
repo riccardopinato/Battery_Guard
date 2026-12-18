@@ -167,6 +167,7 @@ class ChargeTestObservation {
     this.currentMa,
     this.voltageV,
     this.temperatureC,
+    this.continuesPrevious = true,
   });
 
   final DateTime timestamp;
@@ -175,6 +176,7 @@ class ChargeTestObservation {
   final double? currentMa;
   final double? voltageV;
   final double? temperatureC;
+  final bool continuesPrevious;
 }
 
 class ActiveChargeTest {
@@ -202,6 +204,8 @@ class ActiveChargeTest {
   final List<double> voltages = [];
   final List<double> temperatures = [];
   final List<ChargeTestObservation> observations = [];
+  DateTime? latestMeasurementTimestamp;
+  bool hasRejectedMeasurement = false;
 
   int get samples => observations.length;
 
@@ -229,12 +233,18 @@ class ActiveChargeTest {
   }
 
   int powerDropCount() {
-    if (powers.length < 2) return 0;
     var drops = 0;
-    for (var index = 1; index < powers.length; index++) {
-      final previous = powers[index - 1];
-      final current = powers[index];
-      if (previous >= 2 && current <= previous * 0.70) drops++;
+    for (var index = 1; index < observations.length; index++) {
+      final observation = observations[index];
+      if (!observation.continuesPrevious) continue;
+      final previous = observations[index - 1].powerW;
+      final current = observation.powerW;
+      if (previous != null &&
+          current != null &&
+          previous >= 2 &&
+          current <= previous * 0.70) {
+        drops++;
+      }
     }
     return drops;
   }

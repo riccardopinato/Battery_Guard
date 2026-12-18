@@ -230,6 +230,64 @@ void main() {
     });
   }
 
+  testWidgets(
+    'explicit rejected samples break confidence and stress coverage',
+    (tester) async {
+      final controller = startHarness((index) {
+        final seconds = (index - 1) * 20;
+        if (index.isOdd) {
+          return _sample(seconds, level: 90, power: index % 4 == 1 ? 12 : 6);
+        }
+        return index % 4 == 2
+            ? _sample(seconds, level: 90, current: -500)
+            : _sample(seconds, level: 90, powerAvailable: false);
+      });
+      expect(await controller.startChargeDoctorTest(_setup), isNull);
+      for (var tick = 0; tick < 20; tick++) {
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pump();
+      }
+      final result = (await controller.stopChargeDoctorTest())!;
+      expect(reads, 22);
+      expect(saves, 1);
+      expect(result.samples, 11);
+      expect(result.averagePowerW, closeTo(102 / 11, 0.0001));
+      expect(
+        (
+          result.confidence,
+          result.stressAvailable,
+          result.highSocMinutes,
+          result.powerDropCount,
+        ),
+        (ChargeTestConfidence.low, false, 0.0, 0),
+      );
+    },
+  );
+
+  testWidgets('valid coverage resumes after a rejected observation', (
+    tester,
+  ) async {
+    final controller = startHarness(
+      (index) => _sample(
+        (index - 1) * 20,
+        level: 90,
+        powerAvailable: index != 3,
+        power: index == 10 ? 6 : 12,
+      ),
+    );
+    expect(await controller.startChargeDoctorTest(_setup), isNull);
+    for (var tick = 0; tick < 8; tick++) {
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+    }
+    final result = (await controller.stopChargeDoctorTest())!;
+    expect(result.samples, 9);
+    expect(result.confidence, ChargeTestConfidence.medium);
+    expect(result.stressAvailable, isTrue);
+    expect(result.highSocMinutes, closeTo(140 / 60, 0.0001));
+    expect(result.powerDropCount, 1);
+  });
+
   test('overlapping stop requests save a test only once', () async {
     final readStarted = Completer<void>();
     final lastRead = Completer<Map<String, Object>>();
