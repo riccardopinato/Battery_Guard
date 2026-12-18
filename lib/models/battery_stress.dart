@@ -1,12 +1,7 @@
 import 'charging_curve_point.dart';
 import 'charging_session.dart';
 
-enum BatteryStressLevel {
-  low,
-  moderate,
-  high,
-  veryHigh,
-}
+enum BatteryStressLevel { low, moderate, high, veryHigh }
 
 class BatteryStressSample {
   const BatteryStressSample({
@@ -15,6 +10,8 @@ class BatteryStressSample {
     this.temperatureC,
     this.voltageV,
     this.powerW,
+    this.isPlugged,
+    this.isCharging,
   });
 
   final DateTime timestamp;
@@ -22,6 +19,11 @@ class BatteryStressSample {
   final double? temperatureC;
   final double? voltageV;
   final double? powerW;
+
+  // Direct samples may already be restricted to active charging by the caller.
+  // Curve points always pass the recorded states explicitly.
+  final bool? isPlugged;
+  final bool? isCharging;
 }
 
 class BatteryStressAnalysis {
@@ -39,17 +41,17 @@ class BatteryStressAnalysis {
   });
 
   factory BatteryStressAnalysis.unavailable() => const BatteryStressAnalysis(
-        score: 0,
-        level: BatteryStressLevel.low,
-        highSocMinutes: 0,
-        hotMinutes: 0,
-        veryHotMinutes: 0,
-        highVoltageMinutes: 0,
-        highPowerHeatMinutes: 0,
-        maxTemperatureC: null,
-        reasons: [],
-        dataSufficient: false,
-      );
+    score: 0,
+    level: BatteryStressLevel.low,
+    highSocMinutes: 0,
+    hotMinutes: 0,
+    veryHotMinutes: 0,
+    highVoltageMinutes: 0,
+    highPowerHeatMinutes: 0,
+    maxTemperatureC: null,
+    reasons: [],
+    dataSufficient: false,
+  );
 
   factory BatteryStressAnalysis.fromSession(ChargingSession session) {
     if (session.curvePoints.length < 2) {
@@ -59,18 +61,18 @@ class BatteryStressAnalysis {
   }
 
   factory BatteryStressAnalysis.fromCurve(List<ChargingCurvePoint> points) {
-    return BatteryStressAnalysis.fromSamples(
-      [
-        for (final point in points)
-          BatteryStressSample(
-            timestamp: point.timestamp,
-            level: point.level,
-            temperatureC: point.temperatureC,
-            voltageV: point.voltageV,
-            powerW: point.powerW,
-          ),
-      ],
-    );
+    return BatteryStressAnalysis.fromSamples([
+      for (final point in points)
+        BatteryStressSample(
+          timestamp: point.timestamp,
+          level: point.level,
+          temperatureC: point.temperatureC,
+          voltageV: point.voltageV,
+          powerW: point.powerW,
+          isPlugged: point.isPlugged,
+          isCharging: point.isCharging,
+        ),
+    ]);
   }
 
   factory BatteryStressAnalysis.fromSamples(List<BatteryStressSample> samples) {
@@ -86,66 +88,106 @@ class BatteryStressAnalysis {
     var highPowerHeatSeconds = 0.0;
     double? maxTemperature;
 
-    final availablePowers = points
-        .map((point) => point.powerW)
-        .whereType<double>()
-        .where((value) => value > 0)
-        .toList(growable: false);
-    final peakPower = availablePowers.isEmpty
-        ? null
-        : availablePowers.reduce(
-            (left, right) => left > right ? left : right,
-          );
+    double? finite(double? value) =>
+        value != null && value.isFinite ? value : null;
+
+    final timestampCounts = <int, int>{};
+    for (final point in points) {
+      final time = point.timestamp.microsecondsSinceEpoch;
+      timestampCounts.update(time, (count) => count + 1, ifAbsent: () => 1);
+    }
+    const maxGap = Duration(minutes: 10);
+    final span = points.last.timestamp.difference(points.first.timestamp);
+    if (span <= Duration.zero) return BatteryStressAnalysis.unavailable();
+
+    var coveredSeconds = 0.0;
+    var peakPower = 0.0;
+    final heatedPowerIntervals = <({double seconds, double sustainedPower})>[];
 
     for (var index = 1; index < points.length; index++) {
       final previous = points[index - 1];
       final current = points[index];
-      final seconds = current.timestamp
-              .difference(previous.timestamp)
-              .inMilliseconds
-              .clamp(0, const Duration(minutes: 10).inMilliseconds) /
-          1000.0;
-
-      final avgSoc = (previous.level + current.level) / 2.0;
-      if (avgSoc >= 80) highSocSeconds += seconds;
-
-      final temperatures = [
-        previous.temperatureC,
-        current.temperatureC,
-      ].whereType<double>().toList(growable: false);
-      double? intervalTemperature;
-      if (temperatures.isNotEmpty) {
-        final temp =
-            temperatures.reduce((left, right) => left > right ? left : right);
-        intervalTemperature = temp;
-        maxTemperature =
-            maxTemperature == null || temp > maxTemperature ? temp : maxTemperature;
-        if (temp >= 38) hotSeconds += seconds;
-        if (temp >= 42) veryHotSeconds += seconds;
+      final gap = current.timestamp.difference(previous.timestamp);
+      // A long gap is missing observation, not an interval to clamp and count.
+      // Neither side of an ambiguous timestamp is allowed to support exposure.
+      if (gap <= Duration.zero ||
+          gap > maxGap ||
+          timestampCounts[previous.timestamp.microsecondsSinceEpoch] != 1 ||
+          timestampCounts[current.timestamp.microsecondsSinceEpoch] != 1 ||
+          previous.isPlugged == false ||
+          current.isPlugged == false ||
+          previous.level < 0 ||
+          previous.level > 100 ||
+          current.level < 0 ||
+          current.level > 100) {
+        continue;
       }
 
-      if (peakPower != null && peakPower > 0 && intervalTemperature != null) {
-        final powers = [
-          previous.powerW,
-          current.powerW,
-        ].whereType<double>().where((value) => value >= 0).toList(growable: false);
-        if (powers.isNotEmpty) {
-          final intervalPower =
-              powers.reduce((left, right) => left > right ? left : right);
-          if (intervalPower >= peakPower * 0.80 && intervalTemperature >= 38) {
-            highPowerHeatSeconds += seconds;
-          }
+      final previousTemperature = finite(previous.temperatureC);
+      final currentTemperature = finite(current.temperatureC);
+      if (previousTemperature == null || currentTemperature == null) continue;
+      final seconds = gap.inMicroseconds / Duration.microsecondsPerSecond;
+      coveredSeconds += seconds;
+
+      // Count sustained exposure only when both endpoint observations support
+      // the same condition; do not combine unrelated peaks into an overlap.
+      if (previous.level >= 80 && current.level >= 80) {
+        highSocSeconds += seconds;
+      }
+      final intervalPeak = previousTemperature > currentTemperature
+          ? previousTemperature
+          : currentTemperature;
+      final existingPeak = maxTemperature;
+      if (existingPeak == null || intervalPeak > existingPeak) {
+        maxTemperature = intervalPeak;
+      }
+      final hot = previousTemperature >= 38 && currentTemperature >= 38;
+      if (hot) hotSeconds += seconds;
+      if (previousTemperature >= 42 && currentTemperature >= 42) {
+        veryHotSeconds += seconds;
+      }
+
+      final previousVoltage = finite(previous.voltageV);
+      final currentVoltage = finite(current.voltageV);
+      if (previousVoltage != null &&
+          currentVoltage != null &&
+          previousVoltage >= 4.20 &&
+          currentVoltage >= 4.20) {
+        highVoltageSeconds += seconds;
+      }
+
+      final previousPower = finite(previous.powerW);
+      final currentPower = finite(current.powerW);
+      if (previous.isCharging != false &&
+          current.isCharging != false &&
+          previousPower != null &&
+          currentPower != null &&
+          previousPower > 0 &&
+          currentPower > 0) {
+        final intervalPeakPower = previousPower > currentPower
+            ? previousPower
+            : currentPower;
+        if (intervalPeakPower > peakPower) peakPower = intervalPeakPower;
+        if (hot) {
+          heatedPowerIntervals.add((
+            seconds: seconds,
+            sustainedPower: previousPower < currentPower
+                ? previousPower
+                : currentPower,
+          ));
         }
       }
+    }
 
-      final voltages = [
-        previous.voltageV,
-        current.voltageV,
-      ].whereType<double>().toList(growable: false);
-      if (voltages.isNotEmpty) {
-        final voltage =
-            voltages.reduce((left, right) => left > right ? left : right);
-        if (voltage >= 4.20) highVoltageSeconds += seconds;
+    // Hide the score rather than presenting a tiny observed fragment as
+    // "low stress". This is an evidence policy, not hardware calibration.
+    final spanSeconds = span.inMicroseconds / Duration.microsecondsPerSecond;
+    if (coveredSeconds <= 0 || coveredSeconds < spanSeconds * 0.5) {
+      return BatteryStressAnalysis.unavailable();
+    }
+    for (final interval in heatedPowerIntervals) {
+      if (interval.sustainedPower >= peakPower * 0.80) {
+        highPowerHeatSeconds += interval.seconds;
       }
     }
 

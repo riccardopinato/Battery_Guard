@@ -61,6 +61,11 @@ class HealthLabScreen extends StatelessWidget {
                             ?.copyWith(fontWeight: FontWeight.w900),
                       ),
                       Text(l10n.estimatedHealth),
+                      if (report.hasEstimate)
+                        Text(
+                          '${l10n.confidence}: '
+                          '${localizedBatteryConfidence(l10n, report.confidence)}',
+                        ),
                       const SizedBox(height: 8),
                       Text(
                         report.hasEstimate
@@ -229,7 +234,7 @@ class HealthLabScreen extends StatelessWidget {
                 _HealthMetric(
                   icon: Icons.battery_6_bar_rounded,
                   label: l10n.estimatedCapacity,
-                  value: report.estimatedFullCapacityMah > 0
+                  value: report.hasEstimate
                       ? '${report.estimatedFullCapacityMah.toStringAsFixed(0)} mAh'
                       : l10n.dataUnavailable,
                 ),
@@ -244,13 +249,13 @@ class HealthLabScreen extends StatelessWidget {
                   icon: Icons.verified_outlined,
                   label: l10n.confidenceScore,
                   value:
-                      '${report.confidenceScore.toStringAsFixed(0)}/100 • ${_confidenceLabel(l10n, report.confidence)}',
+                      '${report.confidenceScore.toStringAsFixed(0)}/100 • ${localizedBatteryConfidence(l10n, report.confidence)}',
                 ),
                 _HealthMetric(
                   icon: Icons.trending_down_rounded,
                   label: l10n.trend,
-                  value: report.sampleCount >= 6
-                      ? '${report.trendPercent >= 0 ? '+' : ''}${report.trendPercent.toStringAsFixed(1)}%'
+                  value: report.hasTrend
+                      ? '${report.trendPercent > 0 ? '+' : ''}${report.trendPercent.toStringAsFixed(1)}%'
                       : l10n.dataUnavailable,
                 ),
               ],
@@ -431,14 +436,6 @@ class HealthLabScreen extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  String _confidenceLabel(AppLocalizations l10n, String value) {
-    return switch (value) {
-      'high' => l10n.confidenceHigh,
-      'medium' => l10n.confidenceMedium,
-      _ => l10n.confidenceLow,
-    };
   }
 
   Future<void> _setNominalCapacity(BuildContext context) async {

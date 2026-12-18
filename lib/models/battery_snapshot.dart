@@ -21,6 +21,7 @@ class BatterySnapshot {
     required this.isPlugged,
     required this.plugType,
     required this.isPowerSaveMode,
+    this.chargingObservationStatus,
     this.screenInteractive = false,
     this.screenStateAvailable = false,
     required this.timestamp,
@@ -104,6 +105,9 @@ class BatterySnapshot {
       health: text('health', 'Unknown'),
       technology: text('technology'),
       isCharging: boolean('isCharging'),
+      chargingObservationStatus: map['protectionStatus'] is String
+          ? map['protectionStatus'] as String
+          : null,
       isPlugged: boolean('isPlugged'),
       plugType: text('plugType', 'None'),
       isPowerSaveMode: boolean('isPowerSaveMode'),
@@ -130,6 +134,7 @@ class BatterySnapshot {
   final String health;
   final String technology;
   final bool isCharging;
+  final String? chargingObservationStatus;
   final bool isPlugged;
   final String plugType;
   final bool isPowerSaveMode;
@@ -137,6 +142,19 @@ class BatterySnapshot {
   final bool screenStateAvailable;
   final DateTime timestamp;
   final Map<String, BatterySignalMeta> signals;
+
+  /// Active charging, not simply being plugged in with a full battery.
+  ///
+  /// The native observation code is stable across UI locales. Older builds
+  /// reported FULL as isCharging=true, so explicitly exclude those known
+  /// native and preview labels when no observation code is present.
+  bool get isActivelyCharging {
+    if (!isPlugged || !isCharging) return false;
+    final observation = chargingObservationStatus;
+    if (observation != null) return observation == 'CHARGING';
+    final label = status.trim().toLowerCase();
+    return label != 'carica completa' && label != 'full';
+  }
 
   double get voltageV => voltageMv / 1000;
   bool get cycleCountAvailable => cycleCount >= 0;

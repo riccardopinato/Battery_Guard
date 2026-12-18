@@ -244,6 +244,21 @@ void main() {
     expect(ranking.first.overallTrendDelta, isNotNull);
   });
 
+  test('Charge Doctor does not report unavailable Stress as elevated', () {
+    final current = buildTest(
+      id: 'legacy',
+      profileId: 'setup-a',
+      label: 'Legacy partial sample',
+      endedAt: DateTime.utc(2026, 12, 18),
+      stress: 75,
+      stressAvailable: false,
+    );
+    expect(
+      ChargingIntelligenceEngine.analyze(current, [current]).anomalies,
+      isNot(contains(ChargingAnomaly.elevatedStress)),
+    );
+  });
+
   test('Battery Stress rises with high SoC heat and voltage exposure', () {
     final start = DateTime(2026, 10, 8, 12);
     final low = BatteryStressAnalysis.fromSamples([
@@ -255,7 +270,7 @@ void main() {
         powerW: 8,
       ),
       BatteryStressSample(
-        timestamp: start.add(const Duration(minutes: 20)),
+        timestamp: start.add(const Duration(minutes: 10)),
         level: 60,
         temperatureC: 33,
         voltageV: 4.05,
@@ -271,14 +286,14 @@ void main() {
         powerW: 20,
       ),
       BatteryStressSample(
-        timestamp: start.add(const Duration(minutes: 20)),
+        timestamp: start.add(const Duration(minutes: 10)),
         level: 92,
         temperatureC: 43,
         voltageV: 4.28,
         powerW: 22,
       ),
       BatteryStressSample(
-        timestamp: start.add(const Duration(minutes: 40)),
+        timestamp: start.add(const Duration(minutes: 20)),
         level: 96,
         temperatureC: 44,
         voltageV: 4.30,
