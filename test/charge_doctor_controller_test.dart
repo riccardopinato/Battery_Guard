@@ -288,6 +288,54 @@ void main() {
     expect(result.powerDropCount, 1);
   });
 
+  test('initial read failure is reported as unavailable power', () async {
+    final controller = startHarness((index) {
+      if (index == 1) throw PlatformException(code: 'telemetry_unavailable');
+      return _sample(20);
+    });
+    expect(await controller.startChargeDoctorTest(_setup), 'power_unavailable');
+    expect(controller.activeChargeTest, isNull);
+    expect(await controller.startChargeDoctorTest(_setup), isNull);
+  });
+
+  testWidgets('a failed sample is a gap, not a discharge or live coverage', (
+    tester,
+  ) async {
+    final controller = startHarness((index) {
+      if (index == 2) throw PlatformException(code: 'telemetry_unavailable');
+      return _sample((index - 1) * 20, level: 90, power: index >= 3 ? 6 : 12);
+    });
+    expect(await controller.startChargeDoctorTest(_setup), isNull);
+    for (var tick = 0; tick < 5; tick++) {
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(controller.activeChargeTest, isNotNull);
+    }
+    final result = (await controller.stopChargeDoctorTest())!;
+    expect(reads, 7);
+    expect(saves, 1);
+    expect(result.samples, 6);
+    expect(result.confidence, ChargeTestConfidence.low);
+    expect(result.powerDropCount, 0);
+    expect(result.highSocMinutes, closeTo(80 / 60, 0.0001));
+  });
+
+  test('a failed final read archives the accepted measurements once', () async {
+    final controller = startHarness((index) {
+      if (index == 1) return _sample(0);
+      throw PlatformException(code: 'telemetry_unavailable');
+    });
+    expect(await controller.startChargeDoctorTest(_setup), isNull);
+    final result = (await controller.stopChargeDoctorTest())!;
+    expect(result.samples, 1);
+    expect(result.endLevel, 52);
+    expect(result.averagePowerW, 12);
+    expect(controller.activeChargeTest, isNull);
+    expect(await controller.stopChargeDoctorTest(), isNull);
+    expect(reads, 2);
+    expect(saves, 1);
+  });
+
   test('overlapping stop requests save a test only once', () async {
     final readStarted = Completer<void>();
     final lastRead = Completer<Map<String, Object>>();

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../models/battery_snapshot.dart';
 import '../models/battery_health_report.dart';
@@ -867,8 +868,9 @@ class AppController extends ChangeNotifier {
       return 'premium_required';
     }
 
-    final first = kIsWeb ? snapshot : await _platform.getSnapshot();
+    final first = await _readChargeDoctorSnapshot();
     if (activeChargeTest != null) return null;
+    if (first == null) return 'power_unavailable';
     if (!first.isPlugged) return 'not_plugged';
     if (!first.isActivelyCharging) return 'not_charging';
     if (!_hasChargeDoctorMeasurement(first)) {
@@ -901,6 +903,17 @@ class AppController extends ChangeNotifier {
   Duration get _chargeDoctorSampleInterval =>
       Duration(seconds: kIsWeb ? 5 : 20);
 
+  Future<BatterySnapshot?> _readChargeDoctorSnapshot() async {
+    if (kIsWeb) return snapshot;
+    try {
+      return await _platform.getSnapshot();
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   Future<void> _sampleChargeDoctor() async {
     final active = activeChargeTest;
     if (active == null ||
@@ -911,9 +924,14 @@ class AppController extends ChangeNotifier {
 
     _chargeDoctorSamplePending = true;
     try {
-      final value = kIsWeb ? snapshot : await _platform.getSnapshot();
+      final value = await _readChargeDoctorSnapshot();
       if (!identical(activeChargeTest, active) ||
           identical(active, _chargeDoctorStopPending)) {
+        return;
+      }
+      if (value == null) {
+        // A failed read is neither a terminal event nor evidence of coverage.
+        active.hasRejectedMeasurement = true;
         return;
       }
       if (!_isChargeDoctorSampleFromActiveSource(active, value)) {
@@ -998,9 +1016,9 @@ class AppController extends ChangeNotifier {
     }
     _chargeDoctorStopPending = active;
     try {
-      final finalSnapshot = kIsWeb ? snapshot : await _platform.getSnapshot();
+      final finalSnapshot = await _readChargeDoctorSnapshot();
       if (!identical(activeChargeTest, active)) return null;
-      _addChargeDoctorSample(active, finalSnapshot);
+      if (finalSnapshot != null) _addChargeDoctorSample(active, finalSnapshot);
       return await _finishChargeDoctorTest(active);
     } finally {
       if (identical(active, _chargeDoctorStopPending)) {

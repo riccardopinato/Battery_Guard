@@ -16,10 +16,20 @@ class HealthLabScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => _buildHealthLab(context),
+    );
+  }
+
+  Widget _buildHealthLab(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
     final report = controller.batteryHealthReport;
+    final unavailable = report.nominalCapacityMah <= 0
+        ? l10n.healthNeedNominal
+        : l10n.healthDataUnavailable;
     final health = report.estimatedHealthPercent.clamp(0, 100);
     final normalized = (health / 100).clamp(0.0, 1.0);
 
@@ -55,6 +65,7 @@ class HealthLabScreen extends StatelessWidget {
                         report.hasEstimate
                             ? '${health.toStringAsFixed(0)}%'
                             : '—',
+                        semanticsLabel: report.hasEstimate ? null : l10n.dataUnavailable,
                         style: Theme.of(context)
                             .textTheme
                             .headlineLarge
@@ -70,9 +81,7 @@ class HealthLabScreen extends StatelessWidget {
                       Text(
                         report.hasEstimate
                             ? '${report.estimatedFullCapacityMah.toStringAsFixed(0)} mAh / ${report.nominalCapacityMah} mAh'
-                            : report.nominalCapacityMah <= 0
-                                ? l10n.healthNeedNominal
-                                : l10n.healthDataUnavailable,
+                            : unavailable,
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 12),
@@ -146,10 +155,14 @@ class HealthLabScreen extends StatelessWidget {
                         alignment: Alignment.center,
                         children: [
                           SizedBox.expand(
-                            child: CircularProgressIndicator(
-                              value: report.hasEstimate ? normalized : null,
-                              strokeWidth: 12,
-                              backgroundColor: scheme.surfaceContainerHighest,
+                            child: ExcludeSemantics(
+                              // The labeled estimate exposes the value; a
+                              // missing estimate is not a running task.
+                              child: CircularProgressIndicator(
+                                value: report.hasEstimate ? normalized : 0,
+                                strokeWidth: 12,
+                                backgroundColor: scheme.surfaceContainerHighest,
+                              ),
                             ),
                           ),
                           Column(
@@ -159,6 +172,9 @@ class HealthLabScreen extends StatelessWidget {
                                 report.hasEstimate
                                     ? '${health.toStringAsFixed(0)}%'
                                     : '—',
+                                semanticsLabel: report.hasEstimate
+                                    ? null
+                                    : l10n.dataUnavailable,
                                 style: Theme.of(context)
                                     .textTheme
                                     .headlineLarge
@@ -177,9 +193,7 @@ class HealthLabScreen extends StatelessWidget {
                     Text(
                       report.hasEstimate
                           ? '${report.estimatedFullCapacityMah.toStringAsFixed(0)} mAh / ${report.nominalCapacityMah} mAh'
-                          : report.nominalCapacityMah <= 0
-                              ? l10n.healthNeedNominal
-                              : l10n.healthDataUnavailable,
+                          : unavailable,
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),

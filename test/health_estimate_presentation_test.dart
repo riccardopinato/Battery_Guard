@@ -4,6 +4,7 @@ import 'package:battery_guard/screens/health_lab_screen.dart';
 import 'package:battery_guard/screens/home_screen.dart';
 import 'package:battery_guard/services/app_controller.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 BatteryHealthReport report({
@@ -91,6 +92,72 @@ void main() {
     await tester.pumpWidget(host(HealthLabScreen(controller: controller)));
     expect(find.text('91%'), findsOneWidget);
     expect(find.text('Confidence: Medium'), findsOneWidget);
+  });
+
+  testWidgets('Health Lab refresh updates the open route', (tester) async {
+    largeView(tester);
+    final controller = AppController()
+      ..batteryHealthReport = report(count: 1, confidence: 'low');
+    addTearDown(controller.dispose);
+
+    const channel = MethodChannel('com.riccardopinato.batteryguard/control');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var fetches = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'getBatteryHealthReport':
+          fetches++;
+          return <String, Object>{
+            'nominalCapacityMah': 5000,
+            'estimatedFullCapacityMah': 4550,
+            'estimatedHealthPercent': 91.0,
+            'confidence': 'medium',
+            'sampleCount': 4,
+          };
+        case 'getIdleDrainReport':
+          return <String, Object>{};
+        default:
+          throw MissingPluginException(call.method);
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(
+      host(Scaffold(body: HomeScreen(controller: controller))),
+    );
+    final entry = find.text('Battery Health Lab');
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('91%'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.refresh_rounded));
+    await tester.pumpAndSettle();
+    expect(fetches, 1);
+    expect(controller.batteryHealthReport.hasEstimate, isTrue);
+    expect(find.byType(HealthLabScreen), findsOneWidget);
+    expect(find.text('91%'), findsOneWidget);
+  });
+
+  testWidgets('Pro Health Lab waiting for evidence is not loading', (
+    tester,
+  ) async {
+    largeView(tester);
+    final controller = AppController()
+      ..batteryHealthReport = report(count: 1, confidence: 'low');
+    controller.premium.isPro = true;
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(host(HealthLabScreen(controller: controller)));
+    final ring = tester.widget<CircularProgressIndicator>(
+      find.byType(CircularProgressIndicator),
+    );
+    expect(ring.value, 0);
+    expect(
+      find.textContaining('collecting compatible samples'),
+      findsOneWidget,
+    );
+    expect(find.text('91%'), findsNothing);
   });
 
   testWidgets('Home estimates are gated and include confidence', (
