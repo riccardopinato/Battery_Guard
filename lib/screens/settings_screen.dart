@@ -143,6 +143,8 @@ class SettingsScreen extends StatelessWidget {
                       '${config.temperatureThresholdC.toStringAsFixed(0)} °C',
                   value:
                       config.temperatureThresholdC.clamp(38, 50).toDouble(),
+                  semanticFormatterCallback: (value) =>
+                      '${l10n.maxTemperature}: ${value.toStringAsFixed(0)} °C',
                   onChanged: (value) {
                     controller.setTemperatureThreshold(value.roundToDouble());
                   },

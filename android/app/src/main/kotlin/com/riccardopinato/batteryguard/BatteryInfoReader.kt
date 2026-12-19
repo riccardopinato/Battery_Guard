@@ -6,10 +6,12 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import kotlin.math.abs
 
 object BatteryInfoReader {
     fun read(context: Context, sourceIntent: Intent? = null): Map<String, Any> {
+        val receivedElapsedMs = SystemClock.elapsedRealtime()
         val observedAt = System.currentTimeMillis()
         val batteryIntent =
             if (sourceIntent?.action == Intent.ACTION_BATTERY_CHANGED) {
@@ -25,10 +27,11 @@ object BatteryInfoReader {
 
         val levelRaw =
             batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale =
-            batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-                .coerceAtLeast(1)
+        val scaleRaw = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val scale = scaleRaw.coerceAtLeast(1)
         val levelAvailable = levelRaw >= 0
+        val protectionLevelAvailable = batteryIntent.hasExtra(BatteryManager.EXTRA_SCALE) &&
+            scaleRaw > 0 && levelRaw in 0..scaleRaw
         val level =
             if (levelAvailable) {
                 ((levelRaw * 100f) / scale).toInt().coerceIn(0, 100)
@@ -217,6 +220,11 @@ object BatteryInfoReader {
             "chargeCounterMah" to chargeCounterMah,
             "cycleCount" to cycleCount,
             "status" to statusLabel(statusCode),
+            // Raw, non-localized protection evidence remains separate from legacy UI booleans.
+            ChargeProtectionVerificationPolicy.LEVEL_AVAILABLE to protectionLevelAvailable,
+            ChargeProtectionVerificationPolicy.STATUS to protectionStatus(statusCode).name,
+            ChargeProtectionVerificationPolicy.PLUG_CODE to (if (batteryIntent.hasExtra(BatteryManager.EXTRA_PLUGGED)) pluggedCode else -1),
+            ChargeProtectionVerificationPolicy.RECEIVED_ELAPSED_MS to receivedElapsedMs,
             "health" to healthLabel(healthCode),
             "technology" to technology,
             "isCharging" to isCharging,
@@ -293,6 +301,17 @@ object BatteryInfoReader {
             "timestamp" to observedAt,
             "signals" to unavailableSignals,
         )
+    }
+
+    fun protectionSample(snapshot: Map<String, Any>) =
+        ChargeProtectionVerificationPolicy.sampleFromSnapshot(snapshot)
+
+    private fun protectionStatus(status: Int) = when (status) {
+        BatteryManager.BATTERY_STATUS_CHARGING -> ChargeProtectionVerificationPolicy.Status.CHARGING
+        BatteryManager.BATTERY_STATUS_FULL -> ChargeProtectionVerificationPolicy.Status.FULL
+        BatteryManager.BATTERY_STATUS_NOT_CHARGING -> ChargeProtectionVerificationPolicy.Status.NOT_CHARGING
+        BatteryManager.BATTERY_STATUS_DISCHARGING -> ChargeProtectionVerificationPolicy.Status.DISCHARGING
+        else -> ChargeProtectionVerificationPolicy.Status.UNKNOWN
     }
 
     private fun statusLabel(status: Int): String = when (status) {
