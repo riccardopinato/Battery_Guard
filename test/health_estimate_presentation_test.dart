@@ -98,6 +98,7 @@ void main() {
     largeView(tester);
     final controller = AppController()
       ..batteryHealthReport = report(count: 1, confidence: 'low');
+    controller.premium.loading = false;
     addTearDown(controller.dispose);
 
     const channel = MethodChannel('com.riccardopinato.batteryguard/control');
@@ -128,11 +129,13 @@ void main() {
     final entry = find.text('Battery Health Lab');
     await tester.ensureVisible(entry);
     await tester.tap(entry);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('91%'), findsNothing);
 
     await tester.tap(find.byIcon(Icons.refresh_rounded));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(fetches, 1);
     expect(controller.batteryHealthReport.hasEstimate, isTrue);
     expect(find.byType(HealthLabScreen), findsOneWidget);

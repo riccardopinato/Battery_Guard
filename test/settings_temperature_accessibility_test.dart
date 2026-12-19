@@ -16,36 +16,48 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
-      final controller = AppController();
-      // This fixture does not exercise the unrelated mobile consent plugin.
-      controller.premium
-        ..loading = false
-        ..isPro = true;
-      addTearDown(controller.dispose);
+      try {
+        final controller = AppController();
+        // This fixture does not exercise the unrelated mobile consent plugin.
+        controller.premium
+          ..loading = false
+          ..isPro = true;
+        addTearDown(controller.dispose);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: locale,
-          supportedLocales: AppLocalizations.supportedLocales,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: Scaffold(body: SettingsScreen(controller: controller)),
-        ),
-      );
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(body: SettingsScreen(controller: controller)),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      final slider = find.byType(Slider);
-      final l10n = AppLocalizations.of(tester.element(slider));
-      final node = tester.getSemantics(slider).getSemanticsData();
-      final value = controller.config.temperatureThresholdC;
-      String spoken(double celsius) =>
-          '${l10n.maxTemperature}: ${celsius.toStringAsFixed(0)} °C';
+        final slider = find.byType(Slider);
+        await tester.ensureVisible(slider);
+        await tester.pumpAndSettle();
+        final l10n = AppLocalizations.of(tester.element(slider));
+        final node = tester.semantics
+            .simulatedAccessibilityTraversal()
+            .map((node) => node.getSemanticsData())
+            .singleWhere(
+              (data) =>
+                  data.hasAction(SemanticsAction.increase) &&
+                  data.hasAction(SemanticsAction.decrease),
+            );
+        final value = controller.config.temperatureThresholdC;
+        String spoken(double celsius) =>
+            '${l10n.maxTemperature}: ${celsius.toStringAsFixed(0)} °C';
 
-      expect(node.value, spoken(value));
-      expect(node.increasedValue, spoken(value + 1));
-      expect(node.decreasedValue, spoken(value - 1));
-      expect(node.hasAction(SemanticsAction.increase), isTrue);
-      expect(node.hasAction(SemanticsAction.decrease), isTrue);
+        expect(node.value, spoken(value));
+        expect(node.increasedValue, spoken(value + 1));
+        expect(node.decreasedValue, spoken(value - 1));
+        expect(node.hasAction(SemanticsAction.increase), isTrue);
+        expect(node.hasAction(SemanticsAction.decrease), isTrue);
+      } finally {
+        semantics.dispose();
+      }
     });
   }
 }
