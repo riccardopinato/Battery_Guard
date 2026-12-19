@@ -20,6 +20,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val controlChannel = "com.riccardopinato.batteryguard/control"
     private val eventChannel = "com.riccardopinato.batteryguard/events"
+    private val reportExport = BatteryCareReportExport(this)
     private val notificationRequestCode = 4401
     private val careProfileIds = setOf("daily", "longevity", "night")
     private var pendingPermissionResult: MethodChannel.Result? = null
@@ -32,6 +33,17 @@ class MainActivity : FlutterActivity() {
         }
         BatteryGuardWidgetProvider.updateAll(this, force = true)
         QuickSettingsTileService.requestRefresh(this)
+    }
+
+    @Deprecated("Compatibility with the system document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        reportExport.acceptResult(requestCode, resultCode, data)
+    }
+
+    override fun onDestroy() {
+        reportExport.close()
+        super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -141,6 +153,8 @@ class MainActivity : FlutterActivity() {
                                 false,
                             ),
                         )
+                    "saveBatteryCareReport" ->
+                        reportExport.chooseDestination(call.arguments as? String, result)
                     "getBatteryCareProfile" -> {
                         val value = careProfilePrefs().all["advisoryProfile"] as? String
                         result.success(value?.takeIf { it in careProfileIds })

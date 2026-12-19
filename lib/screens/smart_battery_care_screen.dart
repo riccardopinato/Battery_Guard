@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/smart_battery_care_observation.dart';
 import '../services/app_controller.dart';
+import '../widgets/battery_care_recommendations.dart';
 import '../widgets/smart_battery_care_cycle_panel.dart';
 
 /// Presents observed Android battery state; this screen never controls charging.
@@ -11,12 +12,14 @@ class SmartBatteryCareScreen extends StatefulWidget {
     required this.controller,
     this.onOpenProfiles,
     this.onOpenReport,
+    this.onOpenChargerLab,
     super.key,
   });
 
   final AppController controller;
   final VoidCallback? onOpenProfiles;
   final VoidCallback? onOpenReport;
+  final VoidCallback? onOpenChargerLab;
 
   @override
   State<SmartBatteryCareScreen> createState() => _SmartBatteryCareScreenState();
@@ -122,6 +125,14 @@ class _SmartBatteryCareScreenState extends State<SmartBatteryCareScreen> {
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: widget.onOpenReport,
                   ),
+                if (widget.onOpenChargerLab != null)
+                  ListTile(
+                    leading: const Icon(Icons.science_outlined),
+                    title: Text(l10n.chargerLabTitle),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: widget.onOpenChargerLab,
+                  ),
+                BatteryCareRecommendations(controller: controller),
                 SmartBatteryCareCyclePanel(
                   controller: controller,
                   observation: state,

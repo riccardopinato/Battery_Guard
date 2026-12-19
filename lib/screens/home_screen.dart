@@ -10,6 +10,7 @@ import '../widgets/battery_care_profiles_card.dart';
 import '../widgets/battery_ring.dart';
 import '../widgets/metric_card.dart';
 import 'battery_care_report_screen.dart';
+import 'charge_doctor_screen.dart';
 import 'smart_battery_care_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -373,6 +374,7 @@ class HomeScreen extends StatelessWidget {
                     padding: const EdgeInsets.all(16),
                     children: [
                       BatteryCareProfilesCard(
+                      controller: controller,
                         onOpenNotificationSettings: controller.isWebPreview
                             ? null
                             : controller.openNotificationSettings,
@@ -381,6 +383,11 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+          ),
+          onOpenChargerLab: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (context) => ChargerCableLabScreen(controller: controller),
             ),
           ),
           onOpenReport: () => Navigator.of(context).push(

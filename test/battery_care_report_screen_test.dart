@@ -65,6 +65,7 @@ Future<void> openReport(
   Locale locale = const Locale('en'),
   Size viewport = const Size(540, 1200),
   double textScale = 1,
+  DateTime? now,
 }) async {
   tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
@@ -85,7 +86,10 @@ Future<void> openReport(
           builder: (context) => TextButton(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => BatteryCareReportScreen(controller: controller),
+                builder: (_) => BatteryCareReportScreen(
+                  controller: controller,
+                  clock: () => now ?? DateTime(2026, 12, 31, 12),
+                ),
               ),
             ),
             child: const Text('Open report'),
@@ -100,6 +104,83 @@ Future<void> openReport(
 }
 
 void main() {
+  testWidgets(
+    'Switch report period and export only on explicit destination action',
+    (tester) async {
+      final controller = AppController()
+        ..chargingSessions = [
+          ChargingSession.fromMap(session(18)),
+          ChargingSession.fromMap(session(10, validity: 'excluded')),
+          ChargingSession.fromMap(session(2)),
+        ];
+      addTearDown(controller.dispose);
+
+      const channel = MethodChannel('com.riccardopinato.batteryguard/control');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var calls = 0;
+      var reject = false;
+      var saved = false;
+      String? contents;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'saveBatteryCareReport');
+        calls++;
+        contents = call.arguments as String;
+        if (reject) throw PlatformException(code: 'export_write_failed');
+        return saved;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await openReport(tester, controller, now: DateTime(2026, 12, 19, 12));
+      final period = find.text('7 days');
+      await tester.scrollUntilVisible(period, 150);
+      await tester.tap(period);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('30 days').last);
+      await tester.pumpAndSettle();
+
+      final export = find.text('Save summary');
+      await tester.scrollUntilVisible(export, 150);
+      Future<void> start() async {
+        await tester.tap(export);
+        await tester.pumpAndSettle();
+      }
+
+      await start();
+      expect(calls, 0);
+      final material = MaterialLocalizations.of(
+        tester.element(find.byType(AlertDialog)),
+      );
+      await tester.tap(find.text(material.cancelButtonLabel));
+      await tester.pumpAndSettle();
+      expect(calls, 0);
+
+      Future<void> confirm() async {
+        await start();
+        await tester.tap(find.text('Choose location'));
+        await tester.pumpAndSettle();
+      }
+
+      await confirm();
+      expect(calls, 1);
+      expect(contents, contains('Days with recorded sessions: 3 / 30'));
+      expect(contents, contains('Usable for analysis: 2 / 3'));
+      expect(contents, isNot(contains('test-18')));
+      expect(find.text('Summary saved'), findsNothing);
+
+      reject = true;
+      await confirm();
+      expect(find.text('The summary could not be saved.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      reject = false;
+      saved = true;
+      await confirm();
+      expect(calls, 3);
+      expect(find.text('Summary saved'), findsOneWidget);
+    },
+  );
+
   testWidgets('Web preview never presents its examples as device evidence', (
     tester,
   ) async {

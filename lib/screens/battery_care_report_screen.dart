@@ -1,17 +1,82 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../l10n/battery_labels.dart';
 import '../l10n/generated/app_localizations.dart';
+import '../models/battery_care_report_period.dart';
 import '../models/battery_stress.dart';
 import '../models/charging_session.dart';
 import '../services/app_controller.dart';
 import '../services/feature_access.dart';
 
-class BatteryCareReportScreen extends StatelessWidget {
-  const BatteryCareReportScreen({required this.controller, super.key});
+class BatteryCareReportScreen extends StatefulWidget {
+  const BatteryCareReportScreen({
+    required this.controller,
+    this.clock = DateTime.now,
+    super.key,
+  });
 
   final AppController controller;
+  final DateTime Function() clock;
+
+  @override
+  State<BatteryCareReportScreen> createState() =>
+      _BatteryCareReportScreenState();
+}
+
+class _BatteryCareReportScreenState extends State<BatteryCareReportScreen> {
+  int _days = 7;
+  bool _exporting = false;
+  AppController get controller => widget.controller;
+
+  Future<void> _export(AppLocalizations l10n, String contents) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.careReportExport),
+          content: Text(l10n.careReportExportExplain),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l10n.careReportChooseLocation),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      const channel = MethodChannel('com.riccardopinato.batteryguard/control');
+      final saved = await channel.invokeMethod<bool>(
+        'saveBatteryCareReport',
+        contents,
+      );
+      if (mounted && saved == true) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(l10n.careReportSaved)));
+      }
+    } on PlatformException {
+      _showExportError(l10n);
+    } on MissingPluginException {
+      _showExportError(l10n);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  void _showExportError(AppLocalizations l10n) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l10n.careReportSaveFailed)));
+    }
+  }
 
   Future<void> _refresh() async {
     await Future.wait([
@@ -60,6 +125,34 @@ class BatteryCareReportScreen extends StatelessWidget {
             final count = NumberFormat.decimalPattern(l10n.localeName);
             final total = count.format(history.total);
             final percent = NumberFormat.percentPattern(l10n.localeName);
+
+            final periods = BatteryCareReportPeriod.compare(
+              controller.chargingSessions,
+              now: widget.clock(),
+              days: _days,
+            );
+            final current = _periodLines(context, l10n, periods.current);
+            final prior = _periodLines(context, l10n, periods.prior);
+            final observation = periods.current.trusted > 0
+                ? l10n.careReportReviewEvidence
+                : l10n.careReportCollectEvidence;
+            final canExport =
+                !kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.android &&
+                (periods.current.total > 0 || periods.prior.total > 0);
+            final exportText = [
+              l10n.careReportTitle,
+              '',
+              l10n.careReportCurrentWindow,
+              ...current,
+              '',
+              l10n.careReportPreviousWindow,
+              ...prior,
+              '',
+              l10n.careReportCoverageNote,
+              observation,
+              '',
+            ].join('\n');
 
             return ListView(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -123,12 +216,75 @@ class BatteryCareReportScreen extends StatelessWidget {
                       l10n.dataUnavailable,
                   ],
                 ),
+                Card(
+                  child: ListTile(
+                    title: Text(l10n.careReportPeriod),
+                    trailing: DropdownButton<int>(
+                      value: _days,
+                      items: [
+                        DropdownMenuItem(
+                          value: 7,
+                          child: Text(l10n.careReportSevenDays),
+                        ),
+                        DropdownMenuItem(
+                          value: 30,
+                          child: Text(l10n.careReportThirtyDays),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setState(() => _days = value);
+                      },
+                    ),
+                  ),
+                ),
+                _ReportSection(
+                  title: l10n.careReportCurrentWindow,
+                  lines: current,
+                ),
+                _ReportSection(
+                  title: l10n.careReportPreviousWindow,
+                  lines: prior,
+                ),
+                _ReportSection(
+                  title: l10n.careReportCoverage,
+                  lines: [l10n.careReportCoverageNote, observation],
+                ),
+                if (canExport)
+                  OutlinedButton.icon(
+                    onPressed: _exporting
+                        ? null
+                        : () => _export(l10n, exportText),
+                    icon: const Icon(Icons.save_alt_outlined),
+                    label: Text(l10n.careReportExport),
+                  ),
               ],
             );
           },
         ),
       ),
     );
+  }
+
+  List<String> _periodLines(
+    BuildContext context,
+    AppLocalizations l10n,
+    BatteryCareReportPeriod period,
+  ) {
+    final material = MaterialLocalizations.of(context);
+    final count = NumberFormat.decimalPattern(l10n.localeName);
+    return [
+      '${material.formatCompactDate(period.start)} – '
+          '${material.formatCompactDate(period.lastDay)}',
+      '${l10n.careReportRecordedDays}: '
+          '${count.format(period.recordedDays)} / ${count.format(period.days)}',
+      if (period.total > 0) ...[
+        '${l10n.careReportTrustedSessions}: '
+            '${count.format(period.trusted)} / ${count.format(period.total)}',
+        '${l10n.careReportOtherSessions}: '
+            '${count.format(period.total - period.trusted)} / ${count.format(period.total)}',
+      ] else
+        l10n.dataUnavailable,
+    ];
   }
 
   String _trendEstimate(

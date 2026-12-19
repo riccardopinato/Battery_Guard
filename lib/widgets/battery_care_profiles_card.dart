@@ -3,15 +3,19 @@ import 'package:flutter/services.dart';
 
 import '../l10n/generated/app_localizations.dart';
 import '../services/battery_care_profile_store.dart';
+import '../services/app_controller.dart';
+import 'battery_care_notification_editor.dart';
 
 class BatteryCareProfilesCard extends StatefulWidget {
   const BatteryCareProfilesCard({
     super.key,
     this.store,
+    this.controller,
     this.onOpenNotificationSettings,
   });
 
   final BatteryCareProfileStore? store;
+  final AppController? controller;
 
   /// Explicitly opens the existing system route; choosing a profile never does.
   final Future<void> Function()? onOpenNotificationSettings;
@@ -195,6 +199,18 @@ class _BatteryCareProfilesCardState extends State<BatteryCareProfilesCard> {
                   _load();
                 },
                 child: Text(l10n.careProfilesRetry),
+              ),
+            if (widget.controller case final controller?
+                when !controller.isWebPreview && _selected != null)
+              FilledButton.tonal(
+                onPressed: _loading || _saving
+                    ? null
+                    : () => editBatteryCareNotifications(
+                        context,
+                        controller,
+                        _selected!,
+                      ),
+                child: Text(l10n.careAlertsPreview),
               ),
             if (widget.onOpenNotificationSettings != null &&
                 _store.persistsAcrossRestarts)
