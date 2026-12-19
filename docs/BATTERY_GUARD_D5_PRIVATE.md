@@ -18,6 +18,22 @@ approval environment on a public run is private APK custody.
    unresolved review conversations closed, successful `build-android` with
    GitHub Actions as source, no force push/deletion or direct bypass. Do not
    require the optional deploy job. Repo Admin must verify actual settings.
+   Bootstrap in order: enable the normal non-author review requirement on
+   main before merging the infrastructure. After CODEOWNERS lands, also
+   enable and verify **Require review from Code Owners** before any D5
+   preflight. There is no D5 candidate merge in this bootstrap.
+   On this personal repository a non-author maintainer/admin cannot be
+   assumed. To enable a trusted write collaborator, use a separate policy PR
+   authored by that collaborator, with the verified stable numeric GitHub
+   user ID added to `.github/d5-trusted-reviewers.json`. The repository owner,
+   not the policy PR author, must personally review that change; all normal
+   approvals/checks and the Code Owners requirement still apply. The verifier
+   reads the allowlist only from its trusted protected-main checkout. Empty
+   authorizes no write collaborators, malformed policy blocks, and GitHub
+   Actions variables and dispatch inputs grant no authority. A designated
+   collaborator must still hold the real current write role and approve the
+   exact candidate; read/triage/revoked access and self-review do not qualify.
+   Revoke trust through the same protected policy or revoke repository access.
 3. On trusted protected main dispatch existing Battery Guard CI with
    `d5_preflight=true`, `d5_pr=<number>`, `d5_candidate_sha=<full SHA>`,
    `deploy_web=false`. This job checks same-repo source, exact qualifying
@@ -61,6 +77,15 @@ approval environment on a public run is private APK custody.
   custody. Qualify allowed and unauthorized access with harmless dummy
   bytes before using a new delivery channel. A local owner-only directory
   is not a private download link; a separate verified handoff is needed.
+  One compatible delivery pattern is an existing personal My Drive folder
+  restricted to the verified owner (not a shared drive, domain or anyone-link).
+  Verify effective permissions on both folder and file, byte-for-byte authenticated
+  download and denial in a signed-out session with a disposable ZIP fixture.
+  This tests delivery, not signer isolation or an authenticated third party.
+  Recheck permission metadata before and after each real transfer, confirm the
+  downloaded signed SHA and only send the ordinary restricted URL to the owner.
+  Never upload signing material, share bearer download URLs or put private links
+  and account identifiers in GitHub or public build logs.
   Keep builder and signer environments separate. Never run Flutter or
   candidate scripts with signing material mounted. Do not turn GitHub Actions
   in this public repo into a file-transfer bridge.

@@ -4,7 +4,9 @@ import argparse
 import datetime as dt
 import json
 import os
+from pathlib import Path
 import re
+import stat
 import sys
 import urllib.error
 import urllib.parse
@@ -17,6 +19,10 @@ WORKFLOW_FILE = ".github/workflows/build-apk.yml"
 RUN_NAME = "Battery Guard CI"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 LOGIN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\Z")
+MAX_USER_ID = 2**63 - 1
+MAX_TRUSTED_REVIEWERS = 32
+POLICY_PATH = Path(__file__).resolve().parents[1] / ".github" / "d5-trusted-reviewers.json"
+POLICY_SCHEMA = "battery-guard-d5-reviewers/v1"
 
 
 class Rejected(Exception):
@@ -39,6 +45,33 @@ def same_repo(value):
 
 def positive_int(value):
     return type(value) is int and value > 0
+
+
+def policy_object(items):
+    result = {}
+    for key, value in items:
+        require(key not in result, "duplicate key in protected-main reviewer policy")
+        result[key] = value
+    return result
+
+
+def trusted_write_reviewers(path):
+    """Read only the policy beside the trusted checkout; no runtime override."""
+    require(path.parent.is_dir() and not path.parent.is_symlink(),
+            "invalid protected-main reviewer policy directory")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+        require(stat.S_ISREG(os.fstat(handle.fileno()).st_mode),
+                "protected-main reviewer policy must be a regular file")
+        raw = handle.read(1025)
+    require(0 < len(raw) <= 1024, "invalid protected-main reviewer policy size")
+    policy = json.loads(raw.decode("utf-8"), object_pairs_hook=policy_object)
+    require(type(policy) is dict and set(policy) == {"schema", "write_reviewer_ids"}
+            and policy["schema"] == POLICY_SCHEMA, "invalid protected-main reviewer policy schema")
+    ids = policy["write_reviewer_ids"]
+    require(type(ids) is list and len(ids) <= MAX_TRUSTED_REVIEWERS
+            and all(positive_int(uid) and uid <= MAX_USER_ID for uid in ids)
+            and len(set(ids)) == len(ids), "invalid protected-main reviewer IDs")
+    return frozenset(ids)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -86,7 +119,7 @@ class GitHub:
         raise Rejected("GitHub list exceeds allowed verification window")
 
 
-def evaluate(api, candidate, pr_number):
+def evaluate(api, candidate, pr_number, designated_ids=frozenset()):
     require(oid(candidate) and positive_int(pr_number), "invalid exact candidate SHA or PR")
     pr_path = f"/pulls/{pr_number}"
     pr = api.json(pr_path)
@@ -141,12 +174,20 @@ def evaluate(api, candidate, pr_number):
             continue
         login = review["user"]["login"]
         permission = api.json(f"/collaborators/{login}/permission")
-        if (permission.get("permission") in {"admin", "maintain"}
-                or permission.get("role_name") in {"admin", "maintain"}):
-            require(permission.get("user", {}).get("id") == uid,
+        elevated = (permission.get("permission") in {"admin", "maintain"}
+                    or permission.get("role_name") in {"admin", "maintain"})
+        designated_write = (uid in designated_ids
+                            and review.get("author_association") == "COLLABORATOR"
+                            and review["user"].get("type") == "User"
+                            and permission.get("permission") == "write"
+                            and permission.get("role_name") == "write"
+                            and permission.get("user", {}).get("type") == "User")
+        if elevated or designated_write:
+            permission_id = permission.get("user", {}).get("id")
+            require(positive_int(permission_id) and permission_id == uid,
                     "real reviewer permission identity mismatch")
-            approvals.append(review)
-    require(approvals, "no independent maintain/admin approval on the exact candidate")
+            approvals.append((review, "maintain-or-admin" if elevated else "designated-write"))
+    require(approvals, "no independent qualified approval on the exact candidate")
 
     events = [run for run in api.pages(f"/actions/workflows/{WORKFLOW_ID}/runs",
                                       "workflow_runs", head_sha=candidate, event="pull_request")
@@ -193,9 +234,9 @@ def evaluate(api, candidate, pr_number):
         "tree_sha": tree, "pr": pr_number, "main_sha_at_check": main,
         "ci_workflow_blob": blob, "ci_run_id": run["id"], "ci_run_attempt": attempt,
         "ci_job_id": job["id"],
-        "reviews": [{"id": x["id"], "user": x["user"]["login"],
-                     "submitted_at": x["submitted_at"]} for x in
-                    sorted(approvals, key=lambda x: x["id"])],
+        "reviews": [{"id": x["id"], "user": x["user"]["login"], "user_id": x["user"]["id"],
+                     "qualification": qualification, "submitted_at": x["submitted_at"]}
+                    for x, qualification in sorted(approvals, key=lambda pair: pair[0]["id"])],
         "checked_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "scope": "exact-head-source-review-and-debug-ci-only-not-build-or-signing-evidence",
     }
@@ -211,7 +252,11 @@ def main():
     try:
         require(args.repository == REPO and oid(args.candidate) and positive_int(args.pr),
                 "canonical repository, full lowercase SHA and positive PR number required")
-        result = evaluate(GitHub(os.environ.get("GH_TOKEN")), args.candidate, args.pr)
+        # d5-preflight runs exclusively in the pinned protected-main checkout.
+        # Never checkout the candidate or use a dispatch/variable reviewer list.
+        designated_ids = trusted_write_reviewers(POLICY_PATH)
+        result = evaluate(GitHub(os.environ.get("GH_TOKEN")), args.candidate, args.pr,
+                          designated_ids)
         with os.fdopen(os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
                        "w", encoding="utf-8") as handle:
             json.dump(result, handle, sort_keys=True, indent=2)
