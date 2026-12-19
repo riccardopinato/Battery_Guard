@@ -7,6 +7,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../models/charge_test.dart';
 import '../models/charging_setup_profile.dart';
 import '../services/app_controller.dart';
+import '../services/charge_test_group.dart';
 import '../services/charging_intelligence_engine.dart';
 import '../services/feature_access.dart';
 import '../widgets/premium_card.dart';
@@ -139,6 +140,18 @@ class _ChargeDoctorScreenState extends State<ChargeDoctorScreen> {
                 const SizedBox(width: 10),
                 Expanded(child: Text(l10n.testGuidanceV2)),
               ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const ValueKey('open-charger-lab'),
+          icon: const Icon(Icons.compare_arrows),
+          label: Text(l10n.chargerLabTitle),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  ChargerCableLabScreen(controller: widget.controller),
             ),
           ),
         ),
@@ -822,20 +835,20 @@ class _TestCard extends StatelessWidget {
               children: [
                 _Metric(
                   label: l10n.observedPower,
-                  value: test.averagePowerW > 0
+                  value: test.averagePowerW.isFinite && test.averagePowerW > 0
                       ? '${test.averagePowerW.toStringAsFixed(1)} W'
                       : l10n.measurementUnavailable,
                 ),
                 _Metric(
                   label: l10n.peakPower,
-                  value: test.peakPowerW > 0
+                  value: test.peakPowerW.isFinite && test.peakPowerW > 0
                       ? '${test.peakPowerW.toStringAsFixed(1)} W'
                       : l10n.measurementUnavailable,
                 ),
                 _Metric(
                   label: l10n.temperatureRise,
-                  value: test.temperatureAvailable
-                      ? '+${test.temperatureRiseC.toStringAsFixed(1)} °C'
+                  value: test.temperatureAvailable && test.temperatureRiseC.isFinite
+                      ? '${test.temperatureRiseC > 0 ? '+' : ''}${test.temperatureRiseC.toStringAsFixed(1)} °C'
                       : l10n.measurementUnavailable,
                 ),
                 _Metric(
@@ -1112,4 +1125,180 @@ class _Metric extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Descriptive comparison of recorded on-device Charge Doctor tests.
+class ChargerCableLabScreen extends StatefulWidget {
+  const ChargerCableLabScreen({required this.controller, super.key});
+
+  final AppController controller;
+
+  @override
+  State<ChargerCableLabScreen> createState() => _ChargerCableLabScreenState();
+}
+
+class _ChargerCableLabScreenState extends State<ChargerCableLabScreen> {
+  String? _first;
+  String? _second;
+
+  @override
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: widget.controller, builder: _buildLab);
+
+  Widget _buildLab(BuildContext context, Widget? child) {
+    final l10n = AppLocalizations.of(context);
+    final material = MaterialLocalizations.of(context);
+    final controller = widget.controller;
+    final crossSetup = controller.canUseFeature(
+      BatteryGuardFeature.multipleChargingSetups,
+    );
+    final visibleProfileIds = controller.accessibleChargingSetups
+        .map((profile) => profile.id)
+        .toSet();
+    final tests = <String, ChargeTest>{};
+    if (!controller.isWebPreview) {
+      final sorted = [...controller.chargeTests]
+        ..sort((a, b) => b.endedAt.compareTo(a.endedAt));
+      for (final test in sorted) {
+        if (test.id.isEmpty ||
+            (!crossSetup &&
+                test.profileId.isNotEmpty &&
+                !visibleProfileIds.contains(test.profileId))) {
+          continue;
+        }
+        tests.putIfAbsent(test.id, () => test);
+      }
+    }
+    final first = tests[_first] ?? tests.values.firstOrNull;
+    final alternatives = tests.values.where((test) {
+      if (first == null || test.id == first.id) return false;
+      return crossSetup ||
+          ChargingIntelligenceEngine.setupKeyFor(test) ==
+              ChargingIntelligenceEngine.setupKeyFor(first);
+    }).toList();
+    final second =
+        alternatives.where((test) => test.id == _second).firstOrNull ??
+        alternatives.firstOrNull;
+    final detailed = controller.canUseFeature(
+      BatteryGuardFeature.detailedChargeScores,
+    );
+
+    String label(ChargeTest test) {
+      final date = test.startedAt.toLocal();
+      final time = material.formatTimeOfDay(
+        TimeOfDay.fromDateTime(date),
+        alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+      );
+      return '${test.label} · ${material.formatCompactDate(date)} $time';
+    }
+
+    Widget selector({
+      required String title,
+      required String id,
+      required Iterable<ChargeTest> options,
+      required ChargeTest? selected,
+      required ValueChanged<String?> select,
+    }) => InputDecorator(
+      decoration: InputDecoration(labelText: title),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          key: ValueKey(id),
+          isExpanded: true,
+          value: selected?.id,
+          onChanged: options.isEmpty ? null : select,
+          hint: Text(l10n.measurementUnavailable),
+          items: [
+            for (final test in options)
+              DropdownMenuItem(
+                value: test.id,
+                child: Text(
+                  label(test),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    Widget evidence(ChargeTest test) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(label(test)),
+        Text(l10n.samplesCount(test.samples)),
+        Text('${l10n.capabilityLevel}: ${test.startLevel}% → ${test.endLevel}%'),
+        _TestCard(
+          test: test,
+          analysis: _compareEvidence(test, tests.values),
+          detailedScores: detailed,
+        ),
+      ],
+    );
+
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.chargerLabTitle)),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(l10n.chargerLabNotice),
+          const SizedBox(height: 12),
+          Text(l10n.chargerLabConditions),
+          const SizedBox(height: 12),
+          if (first == null)
+            Text(l10n.noChargeTests)
+          else ...[
+            selector(
+              title: l10n.chargerLabFirst,
+              id: 'charger-lab-first',
+              options: tests.values,
+              selected: first,
+              select: (id) => setState(() {
+                _first = id;
+                _second = null;
+              }),
+            ),
+            const SizedBox(height: 8),
+            selector(
+              title: l10n.chargerLabSecond,
+              id: 'charger-lab-second',
+              options: alternatives,
+              selected: second,
+              select: (id) => setState(() => _second = id),
+            ),
+            if (second == null) Text(l10n.chargerLabNeedsPair),
+            if (second != null && (!first.reliable || !second.reliable))
+              Text(l10n.chargerLabWeakEvidence),
+            const SizedBox(height: 16),
+            evidence(first),
+            if (second != null) ...[
+              const SizedBox(height: 16),
+              evidence(second),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+  ChargeTestAnalysis _compareEvidence(ChargeTest current, Iterable<ChargeTest> tests) {
+    bool finite(ChargeTest test) =>
+        test.averagePowerW.isFinite &&
+        test.powerCoefficientOfVariation.isFinite &&
+        (!test.temperatureAvailable ||
+            (test.maxTemperatureC.isFinite && test.startTemperatureC.isFinite));
+    if (!finite(current)) {
+      return const ChargeTestAnalysis(
+        speedScore: null, stabilityScore: null, thermalScore: null,
+        overallScore: null, baselinePowerW: null, powerDeltaPercent: null,
+        comparableTests: 0, anomalies: [],
+      );
+    }
+    String sourceKey(ChargeTest test) =>
+        chargeTestGroupKey(label: '', source: test.source);
+    return ChargingIntelligenceEngine.analyze(current, [
+      for (final test in tests)
+        if (finite(test) && sourceKey(test) == sourceKey(current)) test,
+    ]);
+  }
+
 }
