@@ -210,6 +210,19 @@ class SignerTests(unittest.TestCase):
         subject.reserve_version(self.out, 4101, 4006)
         self.assertEqual(sorted(p.name for p in (self.out / ".d5-version-reservations").iterdir()), ["4100", "4101"])
 
+    def test_manifest_apk_path_survives_private_tool_cwd(self):
+        tool = self.root / "aapt2"
+        tool.write_text(
+            "#!/bin/sh\n"
+            'test -f "$3" || exit 9\n'
+            """printf '%s\\n' \"package: name='com.riccardopinato.batteryguard' versionCode='4007'\" """
+            """\"native-code: 'arm64-v8a'\"\n"""
+        )
+        tool.chmod(0o700)
+        import os
+        relative = Path(os.path.relpath(self.apk))
+        subject.require_manifest(tool, relative, 4007, self.out)
+
     def test_concurrent_processes_cannot_reserve_same_code(self):
         script = (
             "from pathlib import Path; import sys; "

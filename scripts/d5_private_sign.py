@@ -238,7 +238,7 @@ def invoke(binary, args, staging, password_input=None):
 
 
 def require_manifest(aapt2, apk, version, staging):
-    output = invoke(aapt2, ("dump", "badging", apk), staging)
+    output = invoke(aapt2, ("dump", "badging", apk.resolve(strict=True)), staging)
     pkg = re.findall(r"^package: name='([^']+)' versionCode='([0-9]+)'", output, re.M)
     codes = re.findall(r"^native-code:\s*(.*)$", output, re.M)
     # aapt2 API levels may label the line native-code or include further ABIs.
