@@ -149,7 +149,7 @@ object ChargeProtectionManager {
             commandSentAtWall = 0L
             commandTarget = -1
         }
-        return linkedMapOf(
+        return linkedMapOf<String, Any>(
             "enabled" to enabled,
             "targetLevel" to target,
             "verification" to decision.verification,
@@ -163,7 +163,16 @@ object ChargeProtectionManager {
             "commandSent" to freshCommand,
             "commandSentAt" to commandSentAtWall,
             "requiresUserAction" to (enabled && capability["mode"] == "system_setting"),
-        )
+        ).apply {
+            // The tracker binds a verified decision to this same sample's
+            // plug code. Withhold the optional field for unmapped sources.
+            val plugType = BatteryInfoReader.knownPlugTypeLabel(sample.plugCode)
+            if (decision.verification == "verified_stopped" &&
+                plugType != null && snapshot["plugType"] == plugType
+            ) {
+                put("observedPlugType", plugType)
+            }
+        }
     }
 
     fun state(context: Context, targetLevel: Int): Map<String, Any> {

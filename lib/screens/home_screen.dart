@@ -6,8 +6,11 @@ import '../l10n/generated/app_localizations.dart';
 import '../models/charging_session.dart';
 import '../screens/health_lab_screen.dart';
 import '../services/app_controller.dart';
+import '../widgets/battery_care_profiles_card.dart';
 import '../widgets/battery_ring.dart';
 import '../widgets/metric_card.dart';
+import 'battery_care_report_screen.dart';
+import 'smart_battery_care_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({required this.controller, super.key});
@@ -85,6 +88,18 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              key: const ValueKey('smart-battery-care-entry'),
+              leading: const Icon(Icons.monitor_heart_outlined),
+              title: Text(l10n.careTitle),
+              subtitle: Text(l10n.careHomeSubtitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _openBatteryCare(context),
+            ),
+          ),
+          const SizedBox(height: 12),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),
@@ -338,6 +353,43 @@ class HomeScreen extends StatelessWidget {
             Text(error, style: TextStyle(color: scheme.error)),
           ],
         ],
+      ),
+    );
+  }
+
+  void _openBatteryCare(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => SmartBatteryCareScreen(
+          controller: controller,
+          onOpenProfiles: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (context) => Scaffold(
+                appBar: AppBar(
+                  title: Text(AppLocalizations.of(context).careProfilesTitle),
+                ),
+                body: SafeArea(
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      BatteryCareProfilesCard(
+                        onOpenNotificationSettings: controller.isWebPreview
+                            ? null
+                            : controller.openNotificationSettings,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          onOpenReport: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (context) =>
+                  BatteryCareReportScreen(controller: controller),
+            ),
+          ),
+        ),
       ),
     );
   }

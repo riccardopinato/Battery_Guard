@@ -70,6 +70,12 @@ class NativeBatteryService {
     return BatterySnapshot.fromMap(raw ?? const {});
   }
 
+  Future<String?> getBatteryCareProfile() =>
+      _control.invokeMethod<String>('getBatteryCareProfile');
+
+  Future<void> setBatteryCareProfile(String profileId) =>
+      _control.invokeMethod<void>('setBatteryCareProfile', profileId);
+
   Future<MonitoringConfig> getConfig() async {
     final raw =
         await _control.invokeMethod<Map<dynamic, dynamic>>('getConfig');

@@ -107,6 +107,7 @@ class ChargeProtectionState {
     this.verificationMode = 'alert_only',
     this.observedAt,
     this.commandSentAt,
+    this.observedPlugType,
   });
 
   factory ChargeProtectionState.fromMap(Map<dynamic, dynamic> map) {
@@ -135,6 +136,9 @@ class ChargeProtectionState {
           ? DateTime.fromMillisecondsSinceEpoch(verifiedAtRaw)
           : null,
       verificationValidForMs: hasLiveVerification ? remainingMs : 0,
+      observedPlugType: hasLiveVerification && map['observedPlugType'] is String
+          ? map['observedPlugType'] as String
+          : null,
       commandSent: map['commandSent'] as bool? ?? false,
       requiresUserAction: map['requiresUserAction'] as bool? ?? false,
       verificationMode: map['verificationMode']?.toString() ?? 'alert_only',
@@ -174,6 +178,7 @@ class ChargeProtectionState {
   final String verificationMode;
   final DateTime? observedAt;
   final DateTime? commandSentAt;
+  final String? observedPlugType;
 
   ChargeProtectionState withoutVerifiedStop() => ChargeProtectionState(
     enabled: enabled,

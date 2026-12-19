@@ -69,6 +69,11 @@ object BatteryInfoReader {
         )
         val pluggedCode =
             batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        // A missing or malformed extra must not turn its legacy zero default
+        // into evidence that a power source was physically disconnected.
+        val plugTypeAvailable = isObservedPlugType(
+            batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, Int.MIN_VALUE),
+        )
         val rawTechnology =
             batteryIntent.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY)
                 .orEmpty()
@@ -193,7 +198,7 @@ object BatteryInfoReader {
                 observedAt,
             ),
             "plugType" to meta(
-                true,
+                plugTypeAvailable,
                 "system_reported",
                 "high",
                 observedAt,
@@ -229,7 +234,7 @@ object BatteryInfoReader {
             "technology" to technology,
             "isCharging" to isCharging,
             "isPlugged" to isPlugged,
-            "plugType" to plugTypeLabel(pluggedCode),
+            "plugType" to (knownPlugTypeLabel(pluggedCode) ?: "Nessuno"),
             "isPowerSaveMode" to powerManager.isPowerSaveMode,
             "screenInteractive" to screenInteractive,
             "screenStateAvailable" to true,
@@ -332,11 +337,14 @@ object BatteryInfoReader {
         else -> "Sconosciuta"
     }
 
-    private fun plugTypeLabel(plugged: Int): String = when (plugged) {
+    internal fun isObservedPlugType(plugged: Int?): Boolean =
+        plugged == 0 || knownPlugTypeLabel(plugged) != null
+
+    internal fun knownPlugTypeLabel(plugged: Int?): String? = when (plugged) {
         BatteryManager.BATTERY_PLUGGED_AC -> "Caricatore AC"
         BatteryManager.BATTERY_PLUGGED_USB -> "USB"
         BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Ricarica wireless"
         BatteryManager.BATTERY_PLUGGED_DOCK -> "Dock"
-        else -> "Nessuno"
+        else -> null
     }
 }
