@@ -1,5 +1,7 @@
 import argparse
 import json
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -41,7 +43,7 @@ class SignerTests(unittest.TestCase):
             "schema": subject.BUILD_SCHEMA, "repository": subject.REPO, "source_sha": self.sha,
             "tree_sha": "f" * 40, "source_proof_sha256": self.args.proof_sha256,
             "unsigned_sha256": self.args.apk_sha256, "unsigned_bytes": self.apk.stat().st_size,
-            "version_code": 4007, "version_floor": 4006, "variant": self.args.variant,
+            "version_code": self.args.version_code, "version_floor": 4006, "variant": self.args.variant,
         }))
         self.args.build_receipt_sha256 = subject.hexdigest(self.build)
 
@@ -64,7 +66,7 @@ class SignerTests(unittest.TestCase):
 
     def fake_invoke(self, binary, args, staging, password_input=None):
         if binary.name == "aapt2":
-            return f"package: name='{subject.PACKAGE}' versionCode='4007'\nnative-code: 'arm64-v8a'\n"
+            return f"package: name='{subject.PACKAGE}' versionCode='{self.args.version_code}'\nnative-code: 'arm64-v8a'\n"
         if binary.name == "zipalign":
             return ""
         if binary.name == "unused":
@@ -105,6 +107,10 @@ class SignerTests(unittest.TestCase):
         free = self.run_fake()
         self.args.variant = subject.PREMIUM_VARIANT
         self.write_build()
+        with self.assertRaisesRegex(subject.GateError, "reservation ledger"):
+            self.run_fake()
+        self.args.version_code = 4008
+        self.write_build()
         premium = self.run_fake()
         self.assertNotEqual(free, premium)
         receipt = json.loads((premium / "RECEIPT.json").read_text())
@@ -120,7 +126,10 @@ class SignerTests(unittest.TestCase):
         with patch.object(subject, "invoke", side_effect=wrong), patch.object(subject, "read_passwords", Mock(return_value=("fixture", "fixture"))):
             with self.assertRaisesRegex(subject.GateError, "INTERNAL signer"):
                 subject.sign(self.args)
-        self.assertEqual(list(self.out.iterdir()), [])
+        self.assertEqual(sorted(x.name for x in self.out.iterdir()), [".d5-version-lock", ".d5-version-reservations"])
+        self.assertTrue((self.out / ".d5-version-reservations/4007").is_file())
+        with self.assertRaisesRegex(subject.GateError, "reservation ledger"):
+            self.run_fake()
 
     def assert_rejects_before_key(self, expected):
         with patch.object(subject, "read_passwords") as ask:
@@ -193,6 +202,34 @@ class SignerTests(unittest.TestCase):
         self.build.write_text(json.dumps(value))
         self.args.build_receipt_sha256 = subject.hexdigest(self.build)
         self.assert_rejects_before_key("build receipt does not bind")
+
+    def test_ledger_above_stale_reviewed_floor(self):
+        subject.reserve_version(self.out, 4100, 4006)
+        with self.assertRaisesRegex(subject.GateError, "reservation ledger"):
+            subject.reserve_version(self.out, 4099, 4006)
+        subject.reserve_version(self.out, 4101, 4006)
+        self.assertEqual(sorted(p.name for p in (self.out / ".d5-version-reservations").iterdir()), ["4100", "4101"])
+
+    def test_concurrent_processes_cannot_reserve_same_code(self):
+        script = (
+            "from pathlib import Path; import sys; "
+            "from scripts import d5_private_sign as signer; "
+            "signer.reserve_version(Path(sys.argv[1]), 4100, 4006)"
+        )
+        children = [
+            subprocess.Popen([sys.executable, "-B", "-c", script, str(self.out)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for _ in range(2)
+        ]
+        for child in children:
+            child.communicate(timeout=10)
+        self.assertEqual(sorted(child.returncode for child in children), [0, 1])
+
+    def test_ledger_corruption_fails_closed(self):
+        subject.reserve_version(self.out, 4100, 4006)
+        (self.out / ".d5-version-reservations/4100").write_bytes(b"partial")
+        with self.assertRaisesRegex(subject.GateError, "invalid entry"):
+            subject.reserve_version(self.out, 4101, 4006)
 
     def test_keystore_not_reused_as_copyable_input(self):
         self.args.apk = self.key

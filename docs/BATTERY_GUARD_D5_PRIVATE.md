@@ -39,8 +39,11 @@ approval environment on a public run is private APK custody.
 - Maintain one reviewed allocation log for all distributed variants. Record
   previously issued codes, including actual APK manifest code per ABI and
   Play Console maximum if a Play publication is eventually in scope. Reserve
-  each candidate code once on the verified maximum; update that record before
-  next distribution. Historic public lower bound is 4006, not +27 or 2006:
+  each candidate code once on the verified maximum. The signer enforces a
+  durable locked reservation in one persistent private custody root before signing.
+  Every new Free or Premium variant from this root requires its own higher code;
+  a failure after reservation burns the number. Preserve the ledger, do not
+  use a second root, and maintain the cross-channel distribution history. Historic public lower bound is 4006, not +27 or 2006:
   v0.5.0 universal/ARMv7/ARM64/x86_64 are 6/1006/2006/4006. Do not assume
   4007 is unallocated in unobserved tracks. A missing prior ledger or installed
   identity blocks an in-place claim. A release Name does not determine the code.

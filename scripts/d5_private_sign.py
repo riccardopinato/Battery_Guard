@@ -21,6 +21,11 @@ import sys
 import tempfile
 import zipfile
 
+try:
+    import fcntl
+except ImportError:  # Fail closed on hosts without POSIX locking.
+    fcntl = None
+
 REPO = "riccardopinato/Battery_Guard"
 PACKAGE = "com.riccardopinato.batteryguard"
 CERT = "cb6c7d05c3430f3431f3228248e214c64b0b50eae16d8cd10f635c32af3de291"
@@ -62,6 +67,56 @@ def private_parent(path):
         if item.st_uid not in (0, os.geteuid()) or (item.st_mode & 0o022 and not item.st_mode & stat.S_ISVTX):
             raise GateError("An output ancestor can be replaced by another user.")
     return resolved
+
+
+def reserve_version(out, version, reviewed_floor):
+    """Burn the code globally (all variants) in this sole designated custody root."""
+    if fcntl is None or not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        raise GateError("No verifiable POSIX version reservation support.")
+    flags = os.O_CLOEXEC | os.O_NOFOLLOW
+    # Ensure the directory itself survives a crash before any reservation can
+    # be consumed. A marker name is the claim; even an interrupted run burns it.
+    ledger = out / ".d5-version-reservations"
+    try:
+        ledger.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    with os.fdopen(os.open(out / ".d5-version-lock", os.O_RDWR | os.O_CREAT | flags, 0o600), "rb+") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+            raise GateError("Version reservation lock has unexpected custody metadata.")
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        root_fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | flags)
+        try:
+            ledger_fd = os.open(ledger.name, os.O_RDONLY | os.O_DIRECTORY | flags, dir_fd=root_fd)
+            try:
+                info = os.fstat(ledger_fd)
+                if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                    raise GateError("Version reservation ledger has unexpected custody metadata.")
+                floor = reviewed_floor
+                for name in os.listdir(ledger_fd):
+                    info = os.stat(name, dir_fd=ledger_fd, follow_symlinks=False)
+                    if (not re.fullmatch(r"[1-9][0-9]{0,9}", name) or not stat.S_ISREG(info.st_mode)
+                            or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
+                            or info.st_nlink != 1 or info.st_size):
+                        raise GateError("Version reservation ledger contains an invalid entry.")
+                    code = int(name)
+                    if code > LIMIT:
+                        raise GateError("Version reservation ledger contains an out-of-range code.")
+                    floor = max(floor, code)
+                if not HISTORICAL_FLOOR <= reviewed_floor < version <= LIMIT or version <= floor:
+                    raise GateError("Requested versionCode is not strictly above the reservation ledger.")
+                os.fsync(root_fd)
+                marker = os.open(str(version), os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags, 0o600, dir_fd=ledger_fd)
+                try:
+                    os.fsync(marker)
+                    os.fsync(ledger_fd)
+                finally:
+                    os.close(marker)
+            finally:
+                os.close(ledger_fd)
+        finally:
+            os.close(root_fd)
 
 
 def private_key(path):
@@ -292,6 +347,7 @@ def sign(args):
         count = require_native(readelf, unsigned, staging)
         store_password, key_password = read_passwords()
         require_keystore_cert(keytool, keystore, args.key_alias, staging, store_password)
+        reserve_version(out, args.version_code, args.previous_code_floor)
         invoke(apksigner, ("sign", "--ks", keystore, "--ks-key-alias", args.key_alias,
                            "--ks-pass", "stdin", "--key-pass", "stdin", "--v4-signing-enabled", "false",
                            "--out", signed, unsigned), staging, password_input=store_password + "\n" + key_password + "\n")
