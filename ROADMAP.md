@@ -217,7 +217,9 @@
 - Health Lab / Smart ETA / Idle Drain accumulation;
 - tune thresholds/formulas only from observed device evidence.
 
-## NEXT
-- complete D5 on the exact signed artifact produced by the authorized INTERNAL workflow; the [physical matrix](PHYSICAL_ACCEPTANCE_MATRIX.md) and [release gate](RELEASE_GATE.md) remain authoritative;
-- keep evidence-backed reliability regressions in a separate review Draft. Do not merge them into the release candidate, alter its identity, or begin new Smart Battery Care scope before the D5 evidence and candidate decision;
-- no new product scope until MAXI STEP D physical evidence and calibration are reviewed.
+## NEXT — D5 and isolated Smart Battery Care development
+
+- D5 remains PENDING. Complete it on the exact signed artifact produced by the authorized INTERNAL path. The [physical matrix](PHYSICAL_ACCEPTANCE_MATRIX.md) and [release gate](RELEASE_GATE.md) remain authoritative. Do not merge review Drafts into the release candidate or change its identity while awaiting the D5 evidence and candidate decision.
+- Owner decision, 2026-12-19: before D5, the scope below may be implemented and automatically tested on an isolated branch and submitted as one cumulative Draft. This revises the local development dependency only. Reuse reliability Drafts [#25](https://github.com/riccardopinato/Battery_Guard/pull/25) and [#27](https://github.com/riccardopinato/Battery_Guard/pull/27) by ancestry, not by copying their fixes. Keep infrastructure Draft #26 independent.
+- Scope: eight advisory phases with an explicit observed status, three informational profiles using the existing notification settings, a local Battery Care Report using existing evidence, six languages, accessibility and automated tests. No new calibration, thresholds, schedules, hardware control or claims of protection.
+- HOLD: Smart Battery Care merge and activation, signing or distribution of this feature branch, and any physical certification. This Draft is not the D5 reference candidate. Re-evaluate only after D5 evidence and the candidate decision, integration of required dependencies, independent review and exact-head gates. CI does not advance D5, calibration or release status.
