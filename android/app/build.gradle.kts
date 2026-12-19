@@ -16,6 +16,9 @@ val persistentSigningReady =
         !releaseKeyPassword.isNullOrBlank() &&
         file(releaseStorePath!!).exists()
 
+// Disposable unsigned QA packaging only. No signing material may be mounted.
+val d5Unsigned = providers.gradleProperty("batteryGuardD5Unsigned").map { it == "true" }.orElse(false)
+
 gradle.taskGraph.whenReady {
     val releaseArtifactTaskSelected = allTasks.any { task ->
         val taskName = task.name.lowercase()
@@ -27,10 +30,19 @@ gradle.taskGraph.whenReady {
             )
     }
 
-    if (releaseArtifactTaskSelected && !persistentSigningReady) {
-        throw GradleException(
-            "Persistent signing is required for Battery Guard release artifacts.",
-        )
+    if (releaseArtifactTaskSelected) {
+        if (d5Unsigned.get()) {
+            val requestedTasks = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+            if (requestedTasks != listOf("assembleRelease") ||
+                allTasks.any { it.name == "bundleRelease" || it.name == "packageReleaseBundle" } ||
+                listOf(releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+                    .any { !it.isNullOrBlank() }
+            ) {
+                throw GradleException("D5 unsigned mode accepts assembleRelease only, with no signing configuration.")
+            }
+        } else if (!persistentSigningReady) {
+            throw GradleException("Persistent signing is required for Battery Guard release artifacts.")
+        }
     }
 }
 
