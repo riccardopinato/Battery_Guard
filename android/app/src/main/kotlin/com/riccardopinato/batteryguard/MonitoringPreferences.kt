@@ -65,11 +65,19 @@ object MonitoringPreferences {
 
     fun save(context: Context, values: Map<*, *>) {
         val current = get(context)
+        val newEnabled = values["enabled"] as? Boolean ?: current.enabled
+        val newProtection = values["chargeProtectionEnabled"] as? Boolean
+            ?: current.chargeProtectionEnabled
+        val newTarget = (values["targetLevel"] as? Number)?.toInt()?.coerceIn(70, 100)
+            ?: current.targetLevel
+        if (newEnabled != current.enabled || newProtection != current.chargeProtectionEnabled ||
+            newTarget != current.targetLevel
+        ) ChargeProtectionManager.invalidateEvidence()
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(
                 "enabled",
-                values["enabled"] as? Boolean ?: current.enabled,
+                newEnabled,
             )
             .putInt(
                 "lowLevel",
@@ -80,15 +88,11 @@ object MonitoringPreferences {
             )
             .putInt(
                 "targetLevel",
-                (values["targetLevel"] as? Number)
-                    ?.toInt()
-                    ?.coerceIn(70, 100)
-                    ?: current.targetLevel,
+                newTarget,
             )
             .putBoolean(
                 "chargeProtectionEnabled",
-                values["chargeProtectionEnabled"] as? Boolean
-                    ?: current.chargeProtectionEnabled,
+                newProtection,
             )
             .putFloat(
                 "temperatureThresholdC",
@@ -131,6 +135,7 @@ object MonitoringPreferences {
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
+        if (enabled != get(context).enabled) ChargeProtectionManager.invalidateEvidence()
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit()
             .putBoolean("enabled", enabled)
@@ -144,6 +149,9 @@ object MonitoringPreferences {
     }
 
     fun setTargetLevel(context: Context, targetLevel: Int) {
+        if (targetLevel.coerceIn(70, 100) != get(context).targetLevel) {
+            ChargeProtectionManager.invalidateEvidence()
+        }
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit()
             .putInt("targetLevel", targetLevel.coerceIn(70, 100))

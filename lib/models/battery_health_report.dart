@@ -165,11 +165,27 @@ class BatteryHealthReport {
   final List<BatteryHealthTrendPoint> trendPoints;
   final List<BatteryHealthOutlier> outliers;
 
+  // Reuse the native estimator's first qualifying confidence band. A raw
+  // capacity can exist before there is enough compatible evidence to show it.
   bool get hasEstimate =>
-      nominalCapacityMah > 0 && estimatedFullCapacityMah > 0;
+      nominalCapacityMah > 0 &&
+      sampleCount >= 4 &&
+      (confidence == 'medium' || confidence == 'high') &&
+      estimatedFullCapacityMah.isFinite &&
+      estimatedFullCapacityMah > 0 &&
+      estimatedHealthPercent.isFinite &&
+      estimatedHealthPercent > 0 &&
+      estimatedHealthPercent <= 100;
   bool get hasCycleCount => cycleCount >= 0;
   bool get hasThermalData => averageTemperatureC > 0;
-  bool get hasTrend => trendPoints.length >= 8;
+  bool get hasTrend =>
+      hasEstimate &&
+      sampleCount >= 8 &&
+      trendPoints.length >= 8 &&
+      trendPercent.isFinite &&
+      (trendDirection == 'up' ||
+          trendDirection == 'down' ||
+          trendDirection == 'stable');
 
   BatteryHealthReport withNominalCapacity(int value) {
     final health = value > 0 && estimatedFullCapacityMah > 0
