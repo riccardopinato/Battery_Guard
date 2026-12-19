@@ -131,3 +131,10 @@ Mandatory scenarios include:
 
 ## Current verdict
 **IMPLEMENTED + SOURCE HARDENED, NOT CERTIFIED / BLOCKED FOR PRODUCTION** until external repository, backend, Play and physical-device gates pass.
+
+## D5 key-free build and private signing handoff
+See [D5 source and private signing boundary](docs/BATTERY_GUARD_D5_PRIVATE.md).
+The proposed normal CI retains no signed INTERNAL APK. A successful D5
+source-proof run is not signing, distribution, physical validation or a
+candidate promotion. Release identity and the deployed versionCode must be
+read from the output, not copied from pubspec metadata.
