@@ -70,6 +70,8 @@ void main() {
       'enabled': true,
       'targetLevel': 80,
       'verification': 'verified_stopped',
+      'verifiedAt': 12345,
+      'verificationValidForMs': 40000,
       'observedLevel': 80,
       'observedIsCharging': false,
       'observedIsPlugged': true,
@@ -78,6 +80,25 @@ void main() {
 
     expect(stillCharging.isVerifiedStopped, isFalse);
     expect(stopped.isVerifiedStopped, isTrue);
+    expect(stopped.verificationValidForMs, 40000);
+    final expired = stopped.withoutVerifiedStop();
+    expect(expired.observedLevel, 80);
+    expect(expired.isVerifiedStopped, isFalse);
+    expect(expired.verifiedAt, isNull);
+  });
+
+  test('missing or out-of-range stop verification lease cannot show a badge', () {
+    for (final remaining in [null, 0, -1, 180001]) {
+      final result = ChargeProtectionState.fromMap({
+        'enabled': true,
+        'targetLevel': 80,
+        'verification': 'verified_stopped',
+        'verifiedAt': 12345,
+        'verificationValidForMs': remaining,
+      });
+      expect(result.verification, ChargeProtectionVerification.pending);
+      expect(result.verifiedAt, isNull);
+    }
   });
 
   test('Device Intelligence and Charge Protection are Pro features', () {

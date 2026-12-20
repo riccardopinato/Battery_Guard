@@ -209,7 +209,7 @@
 - source/confidence remain separate from Battery Guard's own measured capacity estimate.
 
 ### D5 — Physical Evidence & Calibration ⏳ PENDING
-- validate exact 1.8.0+26 artifact on real devices;
+- keep the original 1.8.0+26 physical QA reference as historical. The current reviewed source baseline is 1.8.1+27; it is **not** an approved signed D5 candidate. Record the signed candidate's source, artifact hash, package, signer and version before starting the matrix; do not infer D5 from debug or from an older artifact;
 - language switch + restart persistence;
 - exact-model resolution + live stock-capacity lookup;
 - OEM/system charge-limit setup and readback around selected thresholds;
@@ -218,5 +218,6 @@
 - tune thresholds/formulas only from observed device evidence.
 
 ## NEXT
-- complete D5 on the exact signed artifact produced by CI;
+- complete D5 on the exact signed artifact produced by the authorized INTERNAL workflow; the [physical matrix](PHYSICAL_ACCEPTANCE_MATRIX.md) and [release gate](RELEASE_GATE.md) remain authoritative;
+- keep evidence-backed reliability regressions in a separate review Draft. Do not merge them into the release candidate, alter its identity, or begin new Smart Battery Care scope before the D5 evidence and candidate decision;
 - no new product scope until MAXI STEP D physical evidence and calibration are reviewed.

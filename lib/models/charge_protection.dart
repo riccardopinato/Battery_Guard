@@ -1,8 +1,4 @@
-enum ChargeProtectionMode {
-  directControl,
-  systemSetting,
-  alertOnly,
-}
+enum ChargeProtectionMode { directControl, systemSetting, alertOnly }
 
 enum ChargeProtectionVerification {
   disabled,
@@ -105,6 +101,7 @@ class ChargeProtectionState {
     required this.observedIsCharging,
     required this.observedIsPlugged,
     this.verifiedAt,
+    this.verificationValidForMs = 0,
     this.commandSent = false,
     this.requiresUserAction = false,
     this.verificationMode = 'alert_only',
@@ -114,22 +111,33 @@ class ChargeProtectionState {
 
   factory ChargeProtectionState.fromMap(Map<dynamic, dynamic> map) {
     final verifiedAtRaw = (map['verifiedAt'] as num?)?.toInt() ?? 0;
+    final remainingMs = (map['verificationValidForMs'] as num?)?.toInt() ?? 0;
+    final verification = _verificationFrom(
+      map['verification']?.toString() ?? 'pending',
+    );
+    final hasLiveVerification =
+        verification == ChargeProtectionVerification.verifiedStopped &&
+        verifiedAtRaw > 0 &&
+        remainingMs > 0 &&
+        remainingMs <= const Duration(minutes: 3).inMilliseconds;
     return ChargeProtectionState(
       enabled: map['enabled'] as bool? ?? false,
-      targetLevel: ((map['targetLevel'] as num?)?.round() ?? 80)
-          .clamp(70, 100),
+      targetLevel: ((map['targetLevel'] as num?)?.round() ?? 80).clamp(70, 100),
       verification:
-          _verificationFrom(map['verification']?.toString() ?? 'pending'),
+          verification == ChargeProtectionVerification.verifiedStopped &&
+              !hasLiveVerification
+          ? ChargeProtectionVerification.pending
+          : verification,
       observedLevel: ((map['observedLevel'] as num?)?.round() ?? -1),
       observedIsCharging: map['observedIsCharging'] as bool? ?? false,
       observedIsPlugged: map['observedIsPlugged'] as bool? ?? false,
-      verifiedAt: verifiedAtRaw > 0
+      verifiedAt: hasLiveVerification
           ? DateTime.fromMillisecondsSinceEpoch(verifiedAtRaw)
           : null,
+      verificationValidForMs: hasLiveVerification ? remainingMs : 0,
       commandSent: map['commandSent'] as bool? ?? false,
       requiresUserAction: map['requiresUserAction'] as bool? ?? false,
-      verificationMode:
-          map['verificationMode']?.toString() ?? 'alert_only',
+      verificationMode: map['verificationMode']?.toString() ?? 'alert_only',
       observedAt: ((map['observedAt'] as num?)?.toInt() ?? 0) > 0
           ? DateTime.fromMillisecondsSinceEpoch(
               (map['observedAt'] as num).toInt(),
@@ -159,11 +167,27 @@ class ChargeProtectionState {
   final bool observedIsCharging;
   final bool observedIsPlugged;
   final DateTime? verifiedAt;
+  // Native elapsed-realtime lease, not a local wall-clock deadline.
+  final int verificationValidForMs;
   final bool commandSent;
   final bool requiresUserAction;
   final String verificationMode;
   final DateTime? observedAt;
   final DateTime? commandSentAt;
+
+  ChargeProtectionState withoutVerifiedStop() => ChargeProtectionState(
+    enabled: enabled,
+    targetLevel: targetLevel,
+    verification: enabled
+        ? ChargeProtectionVerification.pending
+        : ChargeProtectionVerification.disabled,
+    observedLevel: observedLevel,
+    observedIsCharging: observedIsCharging,
+    observedIsPlugged: observedIsPlugged,
+    requiresUserAction: requiresUserAction,
+    verificationMode: verificationMode,
+    observedAt: observedAt,
+  );
 
   bool get isVerifiedStopped =>
       verification == ChargeProtectionVerification.verifiedStopped;

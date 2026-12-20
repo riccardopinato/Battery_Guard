@@ -66,6 +66,18 @@ The matrix must be executed against the exact candidate artifact SHA. CI/emulato
 | D3 overnight protection | — | — | leave connected overnight; verify OEM limit/readback and FGS reliability without runaway polling | NOT RUN |
 | D5 Health/ETA/Idle calibration | — | — | collect exact-artifact evidence; tune only if observed evidence justifies changes | NOT RUN |
 
+## D5 first-device run sheet
+
+The run is blocked until signed candidate custody and identity are verified. No APK from a Debug or PR build counts as D5 or as an in-place update. Do not uninstall a personal installation to make a candidate fit.
+
+1. Before testing, record the source SHA, APK SHA-256, package, installed and candidate version codes, certificate fingerprint, exact device/OS build, firmware and app channel (Free or Premium Test). For in-place QA require the same package and a compatible production-equivalent INTERNAL signing identity from the release gate, with a higher version code. Use a test device/profile with synthetic history and test setups; keep those fixtures unchanged for the post-update comparison.
+2. On Redmi Note 10 Pro, start with notifications denied/granted and a disabled channel, then FGS screen-off, recents and reboot with protection enabled. Verify ordinary unplug, target and silent-night alerts, widget/tile state and stop behavior. Record time, what the system actually reported and what Battery Guard displayed; no catch-up claims based on missing observations.
+3. Exercise below-target charging and still-charging at/above target. For a supported OEM target observe the transition live on the same connection and keep it plugged for the OEM-pause row. A restart into a stopped state, unsupported target, unavailable telemetry and ordinary unplug must not establish a verified OEM stop. Do not change Android protections or use privileged controls to manufacture evidence.
+4. Save synthetic Charge Doctor tests on the same cable/charger/workload; compare interrupted vs complete runs, not USB power claims. Record Health/ETA/Idle telemetry availability and bounds, switch and persist locales, then keep the overnight observation separate with before/after times. Missing signals stay unavailable; do not tune thresholds from a single run.
+5. Repeat the required matrix on Samsung with its actual software and only OEM-supported controls. Pixel is useful extra coverage for adaptive charging and software behavior, not a substitute for Samsung or Xiaomi/Redmi/Poco. Run purchase/consent/restore/revocation in the separately authorized Play test lane, never through an INTERNAL bypass verdict.
+
+This is a navigation aid for the existing matrix, not a reduced pass rule. All matrix rows above remain unchanged.
+
 ## Pass rule
 No v1 production rollout until all core rows pass on at least one Samsung and one Xiaomi/Redmi/Poco-class device, or an explicit documented exception is accepted.
 
