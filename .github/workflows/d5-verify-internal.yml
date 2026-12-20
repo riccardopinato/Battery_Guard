@@ -1,0 +1,50 @@
+name: Battery Guard D5 signer identity
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  verify-internal-identity:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'riccardopinato/Battery_Guard' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.sha == github.workflow_sha &&
+      github.actor == 'riccardopinato' &&
+      github.triggering_actor == 'riccardopinato'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the configured INTERNAL signing identity
+        shell: bash
+        env:
+          BG_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          BG_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BG_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          BG_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT: cb6c7d05c3430f3431f3228248e214c64b0b50eae16d8cd10f635c32af3de291
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          fail() { printf '%s\n' "$1" >&2; exit 1; }
+          for name in BG_KEYSTORE_B64 BG_STORE_PASSWORD BG_KEY_ALIAS BG_KEY_PASSWORD; do
+            [[ -n "${!name:-}" ]] || fail "An INTERNAL configuration entry is missing."
+          done
+          command -v keytool >/dev/null || fail "Java keytool is unavailable."
+          stage="$(mktemp -d "$RUNNER_TEMP/bg-d5-identity.XXXXXXXX")"
+          trap 'rm -rf -- "$stage"' EXIT
+          printf '%s' "$BG_KEYSTORE_B64" | base64 --decode >"$stage/existing.jks" 2>/dev/null \
+            || fail "The INTERNAL keystore is not valid base64."
+          unset BG_KEYSTORE_B64 BG_KEY_PASSWORD
+          result="$(LC_ALL=C keytool -J-Duser.language=en -J-Duser.country=US -list -v \
+            -keystore "$stage/existing.jks" -storepass:env BG_STORE_PASSWORD \
+            -alias "$BG_KEY_ALIAS" 2>/dev/null)" \
+            || fail "Could not read the configured INTERNAL keystore entry."
+          unset BG_STORE_PASSWORD BG_KEY_ALIAS
+          grep -Fxq 'Entry type: PrivateKeyEntry' <<<"$result" \
+            || fail "The configured INTERNAL entry is not a private key."
+          actual="$(awk '/^[[:space:]]*SHA256:[[:space:]]*/ { gsub(/:/,"",$2); print tolower($2); exit }' <<<"$result")"
+          [[ "$actual" == "$EXPECTED_CERT" ]] \
+            || fail "The INTERNAL certificate does not match the recorded signing identity."
+          printf '%s\n' 'INTERNAL certificate matched. No APK signed, built or uploaded.' >>"$GITHUB_STEP_SUMMARY"
