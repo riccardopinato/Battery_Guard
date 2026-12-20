@@ -1,0 +1,5 @@
+# D5 review policy: owner review is required for these specific paths.
+/.github/CODEOWNERS @riccardopinato
+/.github/d5-trusted-reviewers.json @riccardopinato
+/.github/workflows/build-apk.yml @riccardopinato
+/scripts/d5_provenance.py @riccardopinato

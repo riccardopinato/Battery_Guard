@@ -9,10 +9,16 @@ on:
       - main
   workflow_dispatch:
     inputs:
-      sign_internal:
-        description: Build persistently signed INTERNAL artifacts
+      d5_preflight:
+        description: Validate a reviewed D5 commit; emit metadata only
         type: boolean
         default: false
+      d5_pr:
+        description: Battery Guard candidate pull request number
+        type: string
+      d5_candidate_sha:
+        description: Reviewed candidate commit (full SHA)
+        type: string
       deploy_web:
         description: Deploy the web preview
         type: boolean
@@ -22,11 +28,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: battery-guard-ci-${{ github.ref }}
+  group: battery-guard-ci-${{ github.ref }}-${{ inputs.d5_preflight && 'd5-source-proof' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
   build-android:
+    if: github.event_name != 'workflow_dispatch' || !inputs.d5_preflight
     runs-on: ubuntu-latest
     timeout-minutes: 55
 
@@ -53,6 +60,9 @@ jobs:
 
       - name: Check release manifest structure (not Play certification)
         run: python3 .factory-release-kit/release-kit/v1/check_manifest.py release-kit/manifest.json
+
+      - name: Test D5 infrastructure without credentials
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -186,226 +196,93 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-      - name: Require persistent INTERNAL signing
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
+      - name: Validate unsigned D5 packaging on infrastructure Draft
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot/battery-guard-d5-infrastructure'
         shell: bash
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          EXPECTED_CERT_SHA256: "CB:6C:7D:05:C3:43:0F:34:31:F3:22:82:48:E2:14:C6:4B:0B:50:EA:E1:6D:8C:D1:0F:63:5C:32:AF:3D:E2:91"
+          ORG_GRADLE_PROJECT_batteryGuardD5Unsigned: 'true'
         run: |
           set -euo pipefail
-          test -n "$KEYSTORE_BASE64"
-          test -n "$KEYSTORE_PASSWORD"
-          test -n "$KEY_ALIAS"
-          test -n "$KEY_PASSWORD"
-
-          KEYSTORE_PATH="$RUNNER_TEMP/battery-guard-internal.jks"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-
-          ACTUAL_CERT_SHA256="$(
-            keytool -list -v \
-              -keystore "$KEYSTORE_PATH" \
-              -storepass "$KEYSTORE_PASSWORD" \
-              -alias "$KEY_ALIAS" |
-            sed -n 's/^[[:space:]]*SHA256: //p' |
-            head -n 1
-          )"
-
-          test -n "$ACTUAL_CERT_SHA256"
-          test "$ACTUAL_CERT_SHA256" = "$EXPECTED_CERT_SHA256"
-
-          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-          echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-          echo "SIGNING_LANE=internal" >> "$GITHUB_ENV"
-          echo "SIGNING_CERT_SHA256=$ACTUAL_CERT_SHA256" >> "$GITHUB_ENV"
-
-      - name: Build FREE ARM64 APK and AAB
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
-        shell: bash
-        run: |
-          set -euxo pipefail
-          rm -rf build/symbols-free /tmp/battery_guard_free
-          mkdir -p build/symbols-free /tmp/battery_guard_free
-
-          flutter build apk \
-            --release \
-            --target-platform android-arm64 \
-            --split-per-abi \
-            --split-debug-info=build/symbols-free \
-            --dart-define=BATTERY_GUARD_ALLOW_LOCAL_PRO_TEST=true
-
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
-            /tmp/battery_guard_free/app-arm64-v8a-release.apk
-
-          flutter build appbundle \
-            --release \
-            --split-debug-info=build/symbols-free
-
-          cp build/app/outputs/bundle/release/app-release.aab \
-            /tmp/battery_guard_free/app-release.aab
-
-      - name: Build PREMIUM TEST ARM64 APK
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
-        shell: bash
-        run: |
-          set -euxo pipefail
-          rm -rf build/symbols-premium
-          mkdir -p build/symbols-premium
-
-          flutter build apk \
-            --release \
-            --target-platform android-arm64 \
-            --split-per-abi \
-            --split-debug-info=build/symbols-premium \
-            --dart-define=BATTERY_GUARD_FORCE_PRO_TEST=true
-
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
-            /tmp/battery_guard_premium-arm64-v8a-release.apk
-
-      - name: Capture Phase 3 Free and Premium Test SDK/permission evidence
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          OUT="/tmp/battery_guard_phase3"
-          mkdir -p "$OUT"
-          AAPT2="$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -V | tail -n 1)"
-          test -x "$AAPT2"
-          "$AAPT2" dump permissions /tmp/battery_guard_free/app-arm64-v8a-release.apk > "$OUT/APK_FREE_PERMISSIONS.txt"
-          "$AAPT2" dump permissions /tmp/battery_guard_premium-arm64-v8a-release.apk > "$OUT/APK_PREMIUM_TEST_PERMISSIONS.txt"
-          REPORT="$(find build/app android/app -type f -path '*/outputs/logs/manifest-merger-release-report.txt' -print -quit 2>/dev/null || true)"
-          if [ -n "$REPORT" ]; then
-            cp "$REPORT" "$OUT/MANIFEST_MERGER_RELEASE.txt"
-            MERGER_STATUS="CAPTURED"
-          else
-            printf '%s\n' 'NOT_VERIFIED: release merger report not found' > "$OUT/MANIFEST_MERGER_MISSING.txt"
-            MERGER_STATUS="NOT_VERIFIED"
+          # Syntax, R8 and framework integration only; not a version allocation.
+          python3 scripts/version_code_policy.py --scope internal --candidate 4007 --source-code 27 --reviewed-history-floor 4006
+          flutter build apk --no-pub --release --target-platform android-arm64 --build-number=4007 --dart-define=BATTERY_GUARD_ALLOW_LOCAL_PRO_TEST=true
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$apk"
+          sdk_tools="$ANDROID_HOME/build-tools"
+          apksigner="$(find "$sdk_tools" -type f -name apksigner | sort -V | tail -n 1)"
+          aapt2="$(find "$sdk_tools" -type f -name aapt2 | sort -V | tail -n 1)"
+          zipalign="$(find "$sdk_tools" -type f -name zipalign | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          test -x "$aapt2"
+          test -x "$zipalign"
+          "$zipalign" -c -P 16 4 "$apk"
+          PYTHONPATH=scripts python3 - "$apk" "$aapt2" "$(command -v readelf)" "$RUNNER_TEMP" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          from d5_private_sign import require_manifest, require_native, unsigned_members
+          apk, aapt2, readelf, temp = map(Path, sys.argv[1:])
+          unsigned_members(apk)
+          require_manifest(aapt2, apk, 4007, temp)
+          print("D5_UNSIGNED_ELF_16K", require_native(readelf, apk, temp))
+          PYTHON
+          if "$apksigner" verify --verbose "$apk"; then
+            echo "Unexpected signed artifact; no output is retained"
+            exit 1
           fi
-          (cd android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon) > "$OUT/GRADLE_RELEASE_RUNTIME.txt"
-          {
-            echo "source_sha=$(git rev-parse HEAD)"
-            echo "workflow_sha=$GITHUB_SHA"
-            echo "run_id=$GITHUB_RUN_ID"
-            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
-            echo "free_variant=INTERNAL_FREE_ARM64"
-            echo "premium_variant=INTERNAL_PREMIUM_TEST_ARM64"
-            echo "merger_report=$MERGER_STATUS"
-            echo "merger_report_scope=last_release_build_before_bundle"
-            echo "data_safety=NOT_VERIFIED"
-            echo "store_ready=NOT_VERIFIED"
-          } > "$OUT/PROVENANCE.txt"
+          sha256sum "$apk"
+          # No upload; the hosted runner is disposable. Not a signed APK.
 
-      - name: Prepare and verify INTERNAL bundle
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
+  d5-preflight:
+    if: github.event_name == 'workflow_dispatch' && inputs.d5_preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Require trusted main and mutually exclusive request
         shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          WEB_REQUEST: ${{ inputs.deploy_web }}
+          PROTECTED_MAIN: ${{ github.ref_protected }}
         run: |
-          set -euxo pipefail
-          VERSION_META="$(awk '/^version:/ {print $2}' pubspec.yaml)"
-          VERSION="$(printf '%s' "$VERSION_META" | cut -d+ -f1)"
-          VERSION_CODE="$(printf '%s' "$VERSION_META" | cut -d+ -f2)"
-          SHORT_SHA="${GITHUB_SHA:0:12}"
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = riccardopinato/Battery_Guard
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$WORKFLOW_SHA"
+          test "$WEB_REQUEST" = false
+          test "$PROTECTED_MAIN" = true
 
-          rm -rf release
-          mkdir -p release/symbols-free release/symbols-premium
-
-          FREE_APK="release/Battery-Guard-${VERSION}-${SHORT_SHA}-FREE-arm64-v8a.apk"
-          PREMIUM_APK="release/Battery-Guard-${VERSION}-${SHORT_SHA}-PREMIUM-TEST-arm64-v8a.apk"
-          FREE_AAB="release/Battery-Guard-${VERSION}-${SHORT_SHA}-FREE.aab"
-
-          cp /tmp/battery_guard_free/app-arm64-v8a-release.apk "$FREE_APK"
-          cp /tmp/battery_guard_premium-arm64-v8a-release.apk "$PREMIUM_APK"
-          cp /tmp/battery_guard_free/app-release.aab "$FREE_AAB"
-          cp pubspec.lock release/pubspec.lock
-          cp -R /tmp/battery_guard_phase3 release/phase3
-          cp -R build/symbols-free/. release/symbols-free/
-          cp -R build/symbols-premium/. release/symbols-premium/
-
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -x "$APKSIGNER"
-          EXPECTED_DIGEST="$(printf '%s' "$SIGNING_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
-
-          for APK in "$FREE_APK" "$PREMIUM_APK"; do
-            VERIFY_OUTPUT="$("$APKSIGNER" verify --print-certs "$APK")"
-            ACTUAL_DIGEST="$(
-              printf '%s\n' "$VERIFY_OUTPUT" |
-              sed -n 's/^.*certificate SHA-256 digest: //p' |
-              head -n 1 |
-              tr '[:lower:]' '[:upper:]'
-            )"
-            test -n "$ACTUAL_DIGEST"
-            test "$ACTUAL_DIGEST" = "$EXPECTED_DIGEST"
-          done
-
-          APKANALYZER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name apkanalyzer | head -n 1)"
-          test -x "$APKANALYZER"
-          TARGET_SDK="$("$APKANALYZER" manifest target-sdk "$FREE_APK")"
-          PACKAGE_ID="$("$APKANALYZER" manifest application-id "$FREE_APK")"
-          test "$PACKAGE_ID" = "com.riccardopinato.batteryguard"
-
-          {
-            echo "version=$VERSION"
-            echo "versionCode=$VERSION_CODE"
-            echo "packageId=$PACKAGE_ID"
-            echo "targetSdk=$TARGET_SDK"
-            echo "sourceSha=$GITHUB_SHA"
-            echo "flutter=3.47.5"
-            echo "signingLane=$SIGNING_LANE"
-            echo "signingCertSha256=$SIGNING_CERT_SHA256"
-            echo "admobFree=test-ids"
-            echo "internalFreeLocalProUnlock=true"
-            echo "freeAabLocalProUnlock=false"
-            echo "premiumTestOverride=true"
-            echo "premiumTestAds=disabled-by-pro-entitlement"
-            echo "proProduct=battery_guard_pro_lifetime"
-            echo "artifactPolicy=arm64-first"
-            echo "intelligenceFoundation=true"
-            echo "curveMaxPoints=120"
-            echo "freeDataProvenance=true"
-            echo "freeCapabilityMap=true"
-            echo "freeSessionReasons=true"
-            echo "freeOemLimitDetection=true"
-            echo "premiumChargingCurve=true"
-            echo "chargingIntelligence=true"
-            echo "freeChargeDoctorBasic=true"
-            echo "freeChargingSetupLimit=1"
-            echo "freeQualitativeScores=true"
-            echo "freeBatteryStressSummary=true"
-            echo "premiumMultipleSetups=true"
-            echo "premiumDetailedChargeScores=true"
-            echo "premiumChargerRanking=true"
-            echo "premiumBatteryStressDetails=true"
-            echo "personalBaselineScope=profileId"
-            echo "batteryStressModel=exposure-heuristic-v1"
-            echo "chargeProtectionTransitionRequired=true"
-            echo "directControlRequiresCommandReadback=true"
-            echo "staticStoppedSnapshotCanVerify=false"
-          } > release/BUILD_EVIDENCE.txt
-
-          (
-            cd release
-            find . -type f ! -name SHA256SUMS.txt -print0 |
-              sort -z |
-              xargs -0 sha256sum > SHA256SUMS.txt
-          )
-
-      - name: Upload INTERNAL evidence bundle
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_internal
-        uses: actions/upload-artifact@v4
+      - name: Checkout trusted verifier only (never candidate code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: Battery-Guard-INTERNAL-${{ github.sha }}
-          path: release/**
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify reviewed commit and exact build-android evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ inputs.d5_candidate_sha }}
+          CANDIDATE_PR: ${{ inputs.d5_pr }}
+        run: |
+          set -euo pipefail
+          python3 scripts/d5_provenance.py --repository "$GITHUB_REPOSITORY" --candidate "$CANDIDATE_SHA" --pr "$CANDIDATE_PR" --output "$RUNNER_TEMP/d5-source-proof.json"
+          python3 -c 'import json, os, sys; sys.exit(json.load(open(sys.argv[1]))["main_sha_at_check"] != os.environ["GITHUB_SHA"])' "$RUNNER_TEMP/d5-source-proof.json"
+          sha256sum "$RUNNER_TEMP/d5-source-proof.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain source metadata only (no APK)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Battery-Guard-D5-source-proof-${{ github.run_id }}
+          path: ${{ runner.temp }}/d5-source-proof.json
           if-no-files-found: error
           retention-days: 7
 
-
   deploy-web:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_web
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_web && !inputs.d5_preflight
     needs: build-android
     runs-on: ubuntu-latest
     permissions:
