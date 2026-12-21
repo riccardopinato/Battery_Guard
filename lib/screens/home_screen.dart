@@ -18,6 +18,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final snapshot = controller.snapshot;
+    final healthReport = controller.batteryHealthReport;
     final config = controller.config;
     final session = controller.currentSession;
     final scheme = Theme.of(context).colorScheme;
@@ -230,8 +231,9 @@ class HomeScreen extends StatelessWidget {
                                 ?.copyWith(fontWeight: FontWeight.w800),
                           ),
                           Text(
-                            controller.batteryHealthReport.hasEstimate
-                                ? '${controller.batteryHealthReport.estimatedHealthPercent.toStringAsFixed(0)}% • ${l10n.estimatedHealth}'
+                            healthReport.hasEstimate
+                                ? '${healthReport.estimatedHealthPercent.toStringAsFixed(0)}% • ${l10n.estimatedHealth} • '
+                                    '${localizedBatteryConfidence(l10n, healthReport.confidence)}'
                                 : l10n.healthLabSubtitle,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,

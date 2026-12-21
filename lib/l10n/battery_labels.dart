@@ -1,5 +1,12 @@
 import 'generated/app_localizations.dart';
 
+String localizedBatteryConfidence(AppLocalizations l10n, String value) =>
+    switch (value) {
+      'high' => l10n.confidenceHigh,
+      'medium' => l10n.confidenceMedium,
+      _ => l10n.confidenceLow,
+    };
+
 String localizedBatteryStatus(AppLocalizations l10n, String raw) {
   final value = raw.trim().toLowerCase();
   if (value == 'in carica' || value == 'charging') {
