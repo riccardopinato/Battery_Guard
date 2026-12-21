@@ -21,6 +21,7 @@ class MainActivity : FlutterActivity() {
     private val controlChannel = "com.riccardopinato.batteryguard/control"
     private val eventChannel = "com.riccardopinato.batteryguard/events"
     private val notificationRequestCode = 4401
+    private val careProfileIds = setOf("daily", "longevity", "night")
     private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -140,6 +141,43 @@ class MainActivity : FlutterActivity() {
                                 false,
                             ),
                         )
+                    "getBatteryCareProfile" -> {
+                        val value = careProfilePrefs().all["advisoryProfile"] as? String
+                        result.success(value?.takeIf { it in careProfileIds })
+                    }
+                    "setBatteryCareProfile" -> {
+                        val profileId = call.arguments as? String
+                        if (profileId == null || profileId !in careProfileIds) {
+                            result.error("invalid_care_profile", null, null)
+                        } else {
+                            val preferences = careProfilePrefs()
+                            Thread {
+                                val saved = synchronized(preferences) {
+                                    val previous = preferences.all["advisoryProfile"] as? String
+                                    try {
+                                        val committed = preferences.edit()
+                                            .putString("advisoryProfile", profileId)
+                                            .commit()
+                                        if (!committed) {
+                                            preferences.edit()
+                                                .putString("advisoryProfile", previous)
+                                                .apply()
+                                        }
+                                        committed
+                                    } catch (_: RuntimeException) {
+                                        false
+                                    }
+                                }
+                                runOnUiThread {
+                                    if (saved) {
+                                        result.success(null)
+                                    } else {
+                                        result.error("care_profile_write_failed", null, null)
+                                    }
+                                }
+                            }.start()
+                        }
+                    }
                     "getLocaleOverride" ->
                         result.success(
                             appStatePrefs().getString(
@@ -237,6 +275,10 @@ class MainActivity : FlutterActivity() {
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, eventChannel)
             .setStreamHandler(BatteryStreamHandler(this))
     }
+
+    // A standalone preference: never read by monitoring or charging logic.
+    private fun careProfilePrefs() =
+        getSharedPreferences("battery_guard_smart_care", Context.MODE_PRIVATE)
 
     private fun appStatePrefs() =
         getSharedPreferences(

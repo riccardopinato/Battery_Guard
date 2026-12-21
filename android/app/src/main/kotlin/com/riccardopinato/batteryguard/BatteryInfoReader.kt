@@ -6,10 +6,12 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import kotlin.math.abs
 
 object BatteryInfoReader {
     fun read(context: Context, sourceIntent: Intent? = null): Map<String, Any> {
+        val receivedElapsedMs = SystemClock.elapsedRealtime()
         val observedAt = System.currentTimeMillis()
         val batteryIntent =
             if (sourceIntent?.action == Intent.ACTION_BATTERY_CHANGED) {
@@ -25,10 +27,11 @@ object BatteryInfoReader {
 
         val levelRaw =
             batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale =
-            batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-                .coerceAtLeast(1)
+        val scaleRaw = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val scale = scaleRaw.coerceAtLeast(1)
         val levelAvailable = levelRaw >= 0
+        val protectionLevelAvailable = batteryIntent.hasExtra(BatteryManager.EXTRA_SCALE) &&
+            scaleRaw > 0 && levelRaw in 0..scaleRaw
         val level =
             if (levelAvailable) {
                 ((levelRaw * 100f) / scale).toInt().coerceIn(0, 100)
@@ -66,6 +69,11 @@ object BatteryInfoReader {
         )
         val pluggedCode =
             batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        // A missing or malformed extra must not turn its legacy zero default
+        // into evidence that a power source was physically disconnected.
+        val plugTypeAvailable = isObservedPlugType(
+            batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, Int.MIN_VALUE),
+        )
         val rawTechnology =
             batteryIntent.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY)
                 .orEmpty()
@@ -190,7 +198,7 @@ object BatteryInfoReader {
                 observedAt,
             ),
             "plugType" to meta(
-                true,
+                plugTypeAvailable,
                 "system_reported",
                 "high",
                 observedAt,
@@ -217,11 +225,16 @@ object BatteryInfoReader {
             "chargeCounterMah" to chargeCounterMah,
             "cycleCount" to cycleCount,
             "status" to statusLabel(statusCode),
+            // Raw, non-localized protection evidence remains separate from legacy UI booleans.
+            ChargeProtectionVerificationPolicy.LEVEL_AVAILABLE to protectionLevelAvailable,
+            ChargeProtectionVerificationPolicy.STATUS to protectionStatus(statusCode).name,
+            ChargeProtectionVerificationPolicy.PLUG_CODE to (if (batteryIntent.hasExtra(BatteryManager.EXTRA_PLUGGED)) pluggedCode else -1),
+            ChargeProtectionVerificationPolicy.RECEIVED_ELAPSED_MS to receivedElapsedMs,
             "health" to healthLabel(healthCode),
             "technology" to technology,
             "isCharging" to isCharging,
             "isPlugged" to isPlugged,
-            "plugType" to plugTypeLabel(pluggedCode),
+            "plugType" to (knownPlugTypeLabel(pluggedCode) ?: "Nessuno"),
             "isPowerSaveMode" to powerManager.isPowerSaveMode,
             "screenInteractive" to screenInteractive,
             "screenStateAvailable" to true,
@@ -295,6 +308,17 @@ object BatteryInfoReader {
         )
     }
 
+    fun protectionSample(snapshot: Map<String, Any>) =
+        ChargeProtectionVerificationPolicy.sampleFromSnapshot(snapshot)
+
+    private fun protectionStatus(status: Int) = when (status) {
+        BatteryManager.BATTERY_STATUS_CHARGING -> ChargeProtectionVerificationPolicy.Status.CHARGING
+        BatteryManager.BATTERY_STATUS_FULL -> ChargeProtectionVerificationPolicy.Status.FULL
+        BatteryManager.BATTERY_STATUS_NOT_CHARGING -> ChargeProtectionVerificationPolicy.Status.NOT_CHARGING
+        BatteryManager.BATTERY_STATUS_DISCHARGING -> ChargeProtectionVerificationPolicy.Status.DISCHARGING
+        else -> ChargeProtectionVerificationPolicy.Status.UNKNOWN
+    }
+
     private fun statusLabel(status: Int): String = when (status) {
         BatteryManager.BATTERY_STATUS_CHARGING -> "In carica"
         BatteryManager.BATTERY_STATUS_DISCHARGING -> "In uso"
@@ -313,11 +337,14 @@ object BatteryInfoReader {
         else -> "Sconosciuta"
     }
 
-    private fun plugTypeLabel(plugged: Int): String = when (plugged) {
+    internal fun isObservedPlugType(plugged: Int?): Boolean =
+        plugged == 0 || knownPlugTypeLabel(plugged) != null
+
+    internal fun knownPlugTypeLabel(plugged: Int?): String? = when (plugged) {
         BatteryManager.BATTERY_PLUGGED_AC -> "Caricatore AC"
         BatteryManager.BATTERY_PLUGGED_USB -> "USB"
         BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Ricarica wireless"
         BatteryManager.BATTERY_PLUGGED_DOCK -> "Dock"
-        else -> "Nessuno"
+        else -> null
     }
 }

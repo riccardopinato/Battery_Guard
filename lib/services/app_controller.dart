@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../models/battery_snapshot.dart';
 import '../models/battery_health_report.dart';
@@ -33,7 +34,13 @@ class AppController extends ChangeNotifier {
   final NativeBatteryService _platform;
   late final PremiumService premium;
   StreamSubscription<BatterySnapshot>? _subscription;
+  Timer? _chargeProtectionExpiry;
+  int _chargeProtectionRequest = 0;
+  bool _chargeProtectionEventReadInFlight = false;
+  bool _disposed = false;
   Timer? _chargeDoctorTimer;
+  bool _chargeDoctorSamplePending = false;
+  ActiveChargeTest? _chargeDoctorStopPending;
 
   BatterySnapshot snapshot = BatterySnapshot.empty();
   BatteryHealthReport batteryHealthReport = BatteryHealthReport.empty;
@@ -119,7 +126,7 @@ class AppController extends ChangeNotifier {
         _platform.getIdleDrainReport(),
         _platform.getDeviceIdentity(),
         _platform.getChargeProtectionCapability(),
-        _platform.getChargeProtectionState(),
+        _readChargeProtectionState(_platform.getChargeProtectionState),
       ]);
       snapshot = values[0] as BatterySnapshot;
       config = values[1] as MonitoringConfig;
@@ -140,13 +147,25 @@ class AppController extends ChangeNotifier {
       deviceBatteryProfile = DeviceBatteryProfile.idle(deviceIdentity);
       chargeProtectionCapability =
           values[14] as ChargeProtectionCapability;
-      chargeProtectionState = values[15] as ChargeProtectionState;
       lastError = null;
 
       await _subscription?.cancel();
       _subscription = _platform.snapshots.listen(
         (value) {
+          final previous = snapshot;
           snapshot = value;
+          if (chargeProtectionState.isVerifiedStopped &&
+              !_snapshotSupportsVerifiedStop(chargeProtectionState)) {
+            _invalidateChargeProtectionProof();
+          }
+          if (config.enabled && config.chargeProtectionEnabled &&
+              (previous.chargingObservationStatus != value.chargingObservationStatus ||
+                  previous.isPlugged != value.isPlugged ||
+                  previous.level != value.level ||
+                  (value.chargingObservationStatus == 'NOT_CHARGING' &&
+                      !chargeProtectionState.isVerifiedStopped))) {
+            unawaited(_refreshChargeProtectionFromEvent());
+          }
           notifyListeners();
           unawaited(_refreshCurrentSessionSilently());
         },
@@ -539,13 +558,12 @@ class AppController extends ChangeNotifier {
         _platform.getCurrentChargingSession(),
         _platform.getBatteryHealthReport(),
         _platform.getIdleDrainReport(),
-        _platform.getChargeProtectionState(),
+        _readChargeProtectionState(_platform.getChargeProtectionState),
       ]);
       snapshot = values[0] as BatterySnapshot;
       currentSession = values[1] as ChargingSession?;
       batteryHealthReport = values[2] as BatteryHealthReport;
       idleDrainReport = values[3] as IdleDrainReport;
-      chargeProtectionState = values[4] as ChargeProtectionState;
       notifyListeners();
     } catch (error) {
       lastError = error.toString();
@@ -598,6 +616,12 @@ class AppController extends ChangeNotifier {
   Future<void> updateConfig(MonitoringConfig next) async {
     final previous = config;
     config = next;
+    if (!kIsWeb &&
+        (next.enabled != previous.enabled ||
+            next.chargeProtectionEnabled != previous.chargeProtectionEnabled ||
+            next.targetLevel != previous.targetLevel)) {
+      _invalidateChargeProtectionProof();
+    }
     notifyListeners();
     if (kIsWeb) return;
 
@@ -710,13 +734,73 @@ class AppController extends ChangeNotifier {
       return;
     }
     try {
-      chargeProtectionState = await _platform.verifyChargeProtection();
+      await _readChargeProtectionState(_platform.verifyChargeProtection);
+      if (_disposed) return;
       chargeProtectionCapability =
           await _platform.getChargeProtectionCapability();
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     } catch (error) {
       lastError = error.toString();
       notifyListeners();
+    }
+  }
+
+  bool _snapshotSupportsVerifiedStop(ChargeProtectionState state) =>
+      snapshot.isPlugged &&
+      snapshot.chargingObservationStatus == 'NOT_CHARGING' &&
+      snapshot.level == state.observedLevel;
+
+  void _invalidateChargeProtectionProof() {
+    _chargeProtectionRequest++;
+    _chargeProtectionExpiry?.cancel();
+    _chargeProtectionExpiry = null;
+    chargeProtectionState = chargeProtectionState.withoutVerifiedStop();
+  }
+
+  Future<ChargeProtectionState?> _readChargeProtectionState(
+    Future<ChargeProtectionState> Function() read, {
+    bool checkSnapshot = false,
+  }) async {
+    final request = ++_chargeProtectionRequest;
+    final elapsed = Stopwatch()..start();
+    final state = await read();
+    if (_disposed || request != _chargeProtectionRequest) return null;
+    _chargeProtectionExpiry?.cancel();
+    _chargeProtectionExpiry = null;
+    final remaining = state.verificationValidForMs - elapsed.elapsedMilliseconds;
+    if (!state.isVerifiedStopped) {
+      chargeProtectionState = state;
+    } else if (remaining <= 0 ||
+        ((checkSnapshot ||
+                _subscription != null ||
+                snapshot.chargingObservationStatus != null) &&
+            !_snapshotSupportsVerifiedStop(state))) {
+      chargeProtectionState = state.withoutVerifiedStop();
+    } else {
+      chargeProtectionState = state;
+      _chargeProtectionExpiry = Timer(Duration(milliseconds: remaining), () {
+        if (_disposed || !identical(chargeProtectionState, state)) return;
+        chargeProtectionState = state.withoutVerifiedStop();
+        _chargeProtectionExpiry = null;
+        notifyListeners();
+      });
+    }
+    return chargeProtectionState;
+  }
+
+  Future<void> _refreshChargeProtectionFromEvent() async {
+    if (_chargeProtectionEventReadInFlight || _disposed) return;
+    _chargeProtectionEventReadInFlight = true;
+    try {
+      await _readChargeProtectionState(
+        _platform.getChargeProtectionState,
+        checkSnapshot: true,
+      );
+      if (!_disposed) notifyListeners();
+    } catch (_) {
+      // The event cannot establish protection if the native observer is unavailable.
+    } finally {
+      _chargeProtectionEventReadInFlight = false;
     }
   }
 
@@ -784,14 +868,16 @@ class AppController extends ChangeNotifier {
       return 'premium_required';
     }
 
-    final first = kIsWeb ? snapshot : await _platform.getSnapshot();
+    final first = await _readChargeDoctorSnapshot();
+    if (activeChargeTest != null) return null;
+    if (first == null) return 'power_unavailable';
     if (!first.isPlugged) return 'not_plugged';
-    if (!first.isCharging) return 'not_charging';
-    if (!first.powerAvailable || !first.currentAvailable) {
+    if (!first.isActivelyCharging) return 'not_charging';
+    if (!_hasChargeDoctorMeasurement(first)) {
       return 'power_unavailable';
     }
 
-    activeChargeTest = ActiveChargeTest(
+    final active = ActiveChargeTest(
       profileId: setup.id,
       label: setup.displayName,
       chargerName: setup.chargerName,
@@ -802,42 +888,110 @@ class AppController extends ChangeNotifier {
           first.temperatureAvailable ? first.temperatureC : 0,
       source: first.plugType,
     );
-    _addChargeDoctorSample(first);
+    activeChargeTest = active;
+    _addChargeDoctorSample(active, first);
     notifyListeners();
 
     _chargeDoctorTimer?.cancel();
     _chargeDoctorTimer = Timer.periodic(
-      Duration(seconds: kIsWeb ? 5 : 20),
+      _chargeDoctorSampleInterval,
       (_) => unawaited(_sampleChargeDoctor()),
     );
     return null;
   }
 
-  Future<void> _sampleChargeDoctor() async {
-    final active = activeChargeTest;
-    if (active == null) return;
+  Duration get _chargeDoctorSampleInterval =>
+      Duration(seconds: kIsWeb ? 5 : 20);
 
-    final value = kIsWeb ? snapshot : await _platform.getSnapshot();
-    if (!value.isPlugged || !value.isCharging) {
-      await stopChargeDoctorTest();
-      return;
+  Future<BatterySnapshot?> _readChargeDoctorSnapshot() async {
+    if (kIsWeb) return snapshot;
+    try {
+      return await _platform.getSnapshot();
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
     }
-    _addChargeDoctorSample(value);
-    notifyListeners();
   }
 
-  void _addChargeDoctorSample(BatterySnapshot value) {
+  Future<void> _sampleChargeDoctor() async {
     final active = activeChargeTest;
-    if (active == null) return;
+    if (active == null ||
+        _chargeDoctorSamplePending ||
+        identical(active, _chargeDoctorStopPending)) {
+      return;
+    }
 
-    final power = value.powerAvailable ? value.powerW.abs() : null;
-    final current = value.currentAvailable ? value.currentMa.abs() : null;
+    _chargeDoctorSamplePending = true;
+    try {
+      final value = await _readChargeDoctorSnapshot();
+      if (!identical(activeChargeTest, active) ||
+          identical(active, _chargeDoctorStopPending)) {
+        return;
+      }
+      if (value == null) {
+        // A failed read is neither a terminal event nor evidence of coverage.
+        active.hasRejectedMeasurement = true;
+        return;
+      }
+      if (!_isChargeDoctorSampleFromActiveSource(active, value)) {
+        // A terminal observation is not a measurement; do not read again
+        // after disconnecting or changing sources.
+        await _finishChargeDoctorTest(active);
+        return;
+      }
+      if (_addChargeDoctorSample(active, value)) notifyListeners();
+    } finally {
+      _chargeDoctorSamplePending = false;
+    }
+  }
+
+  bool _isChargeDoctorSampleFromActiveSource(
+    ActiveChargeTest active,
+    BatterySnapshot value,
+  ) =>
+      value.isActivelyCharging && value.plugType == active.source;
+
+  bool _hasChargeDoctorMeasurement(BatterySnapshot value) =>
+      value.powerAvailable &&
+      value.currentAvailable &&
+      value.powerW.isFinite &&
+      value.powerW >= 0 &&
+      value.currentMa.isFinite &&
+      value.currentMa >= 0;
+
+  bool _addChargeDoctorSample(
+    ActiveChargeTest active,
+    BatterySnapshot value,
+  ) {
+    if (!_isChargeDoctorSampleFromActiveSource(active, value)) return false;
+    final previous =
+        active.observations.isEmpty ? null : active.observations.last;
+    final latest = active.latestMeasurementTimestamp ?? previous?.timestamp;
+    if (latest != null && !value.timestamp.isAfter(latest)) return false;
+    active.latestMeasurementTimestamp = value.timestamp;
+
+    // A negative net current or unavailable telemetry is not a measurement.
+    // Keep the break so the next valid point does not imply continuous charge.
+    if (!_hasChargeDoctorMeasurement(value)) {
+      active.hasRejectedMeasurement = true;
+      return false;
+    }
+
+    final continuesPrevious = previous != null &&
+        !active.hasRejectedMeasurement &&
+        value.timestamp.difference(previous.timestamp) <=
+            _chargeDoctorSampleInterval * 2;
+    active.hasRejectedMeasurement = false;
+
+    final power = value.powerW;
+    final current = value.currentMa;
     final voltage = value.voltageAvailable ? value.voltageV : null;
     final temperature =
         value.temperatureAvailable ? value.temperatureC : null;
 
-    if (power != null) active.powers.add(power);
-    if (current != null) active.currents.add(current);
+    active.powers.add(power);
+    active.currents.add(current);
     if (voltage != null) active.voltages.add(voltage);
     if (temperature != null) active.temperatures.add(temperature);
 
@@ -849,24 +1003,52 @@ class AppController extends ChangeNotifier {
         currentMa: current,
         voltageV: voltage,
         temperatureC: temperature,
+        continuesPrevious: continuesPrevious,
       ),
     );
+    return true;
   }
 
   Future<ChargeTest?> stopChargeDoctorTest() async {
     final active = activeChargeTest;
-    if (active == null) return null;
+    if (active == null || identical(active, _chargeDoctorStopPending)) {
+      return null;
+    }
+    _chargeDoctorStopPending = active;
+    try {
+      final finalSnapshot = await _readChargeDoctorSnapshot();
+      if (!identical(activeChargeTest, active)) return null;
+      if (finalSnapshot != null) _addChargeDoctorSample(active, finalSnapshot);
+      return await _finishChargeDoctorTest(active);
+    } finally {
+      if (identical(active, _chargeDoctorStopPending)) {
+        _chargeDoctorStopPending = null;
+      }
+    }
+  }
+
+  Future<ChargeTest?> _finishChargeDoctorTest(ActiveChargeTest active) async {
+    if (!identical(activeChargeTest, active)) return null;
     _chargeDoctorTimer?.cancel();
     _chargeDoctorTimer = null;
 
-    final finalSnapshot = kIsWeb ? snapshot : await _platform.getSnapshot();
-    _addChargeDoctorSample(finalSnapshot);
     final endedAt = DateTime.now();
-    final duration = endedAt.difference(active.startedAt);
+    // A long wait after the last valid measurement, or an interruption
+    // between measurements, is not observed charge time.
+    var covered = Duration.zero;
+    for (var index = 1; index < active.observations.length; index++) {
+      final gap = active.observations[index].timestamp
+          .difference(active.observations[index - 1].timestamp);
+      if (active.observations[index].continuesPrevious &&
+          gap > Duration.zero &&
+          gap <= _chargeDoctorSampleInterval * 2) {
+        covered += gap;
+      }
+    }
 
-    final confidence = duration.inMinutes >= 5 && active.samples >= 10
+    final confidence = covered.inMinutes >= 5 && active.samples >= 10
         ? ChargeTestConfidence.high
-        : duration.inMinutes >= 2 && active.samples >= 4
+        : covered.inMinutes >= 2 && active.samples >= 4
             ? ChargeTestConfidence.medium
             : ChargeTestConfidence.low;
 
@@ -880,6 +1062,7 @@ class AppController extends ChangeNotifier {
             temperatureC: sample.temperatureC,
             voltageV: sample.voltageV,
             powerW: sample.powerW,
+            continuesPrevious: sample.continuesPrevious,
           ),
       ],
     );
@@ -892,7 +1075,7 @@ class AppController extends ChangeNotifier {
       startedAt: active.startedAt,
       endedAt: endedAt,
       startLevel: active.startLevel,
-      endLevel: finalSnapshot.level,
+      endLevel: active.observations.last.level,
       averagePowerW: active.average(active.powers),
       peakPowerW: active.peak(active.powers),
       averageCurrentMa: active.average(active.currents),
@@ -1004,6 +1187,9 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _chargeProtectionExpiry?.cancel();
+    activeChargeTest = null;
     _chargeDoctorTimer?.cancel();
     _subscription?.cancel();
     premium.dispose();
