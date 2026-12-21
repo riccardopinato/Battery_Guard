@@ -53,7 +53,7 @@ object ChargingSessionStore {
         synchronized(lock) {
             val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
-            val plugged = snapshot["isPlugged"] as? Boolean ?: false
+            val observation = BatteryTelemetryObservation.from(snapshot)
             var active = parseObject(prefs.getString(ACTIVE, null))
 
             if (active != null) {
@@ -68,20 +68,30 @@ object ChargingSessionStore {
                         interrupted = true,
                     )
                     active = null
+                    oemPauseTracker.reset()
                 }
             }
 
-            if (!plugged) {
+            if (observation.sessionAction == BatteryTelemetryObservation.SessionAction.HOLD) {
+                oemPauseTracker.reset()
+                return emptyResult().copy(
+                    current = active?.let { toMap(it, it.optLong("lastObservedAt", now)) },
+                )
+            }
+
+            if (observation.sessionAction == BatteryTelemetryObservation.SessionAction.FINISH) {
                 oemPauseTracker.reset()
                 if (active != null) {
-                    active = updateObject(
-                        active = active,
-                        snapshot = snapshot,
-                        targetLevel = targetLevel,
-                        now = now,
-                        includePowerSample = false,
-                        forceCurvePoint = true,
-                    )
+                    if (observation.level != null) {
+                        active = updateObject(
+                            active = active,
+                            snapshot = snapshot,
+                            targetLevel = targetLevel,
+                            now = now,
+                            includePowerSample = false,
+                            forceCurvePoint = true,
+                        )
+                    }
                     finalizeLocked(
                         prefs = prefs,
                         active = active,
@@ -89,7 +99,6 @@ object ChargingSessionStore {
                         completionReason = "USER_UNPLUGGED",
                         interrupted = false,
                     )
-                    prefs.edit().remove(ACTIVE).apply()
                 }
                 return emptyResult()
             }
@@ -733,7 +742,7 @@ object ChargingSessionStore {
         for (index in start until array.length()) {
             trimmed.put(array.get(index))
         }
-        prefs.edit().putString(COMPLETED, trimmed.toString()).apply()
+        prefs.edit().putString(COMPLETED, trimmed.toString()).remove(ACTIVE).apply()
     }
 
     private fun migrateActive(

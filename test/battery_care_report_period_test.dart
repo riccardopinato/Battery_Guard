@@ -45,4 +45,33 @@ void main() {
     expect(actual.current.recordedDays, 1);
     expect(actual.prior.recordedDays, 1);
   });
+  test('retention may clip the earlier window once the buffer is full', () {
+    final sessions = List.generate(
+      81,
+      (i) => ended(DateTime(2026, 12, 12, 23, 59).add(Duration(hours: i))),
+    ).reversed.toList();
+    for (final count in [79, 80, 81]) {
+      final result = BatteryCareReportPeriod.compare(
+        sessions.take(count).toList(),
+        now: DateTime(2026, 12, 19, 12),
+        days: 7,
+      );
+      expect(result.prior.possiblyTruncated, count >= 80);
+      expect(result.current.possiblyTruncated, count == 80);
+    }
+  });
+
+  test('a full buffer that predates both windows does not clip them', () {
+    final sessions = List.generate(
+      80,
+      (i) => ended(DateTime(2026, 11, 6, 23, 59).add(Duration(hours: 8 * i))),
+    );
+    final result = BatteryCareReportPeriod.compare(
+      sessions,
+      now: DateTime(2027, 1, 6, 12),
+      days: 30,
+    );
+    expect(result.current.possiblyTruncated, isFalse);
+    expect(result.prior.possiblyTruncated, isFalse);
+  });
 }

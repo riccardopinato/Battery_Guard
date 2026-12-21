@@ -41,6 +41,13 @@ class AppController extends ChangeNotifier {
   Timer? _chargeDoctorTimer;
   bool _chargeDoctorSamplePending = false;
   ActiveChargeTest? _chargeDoctorStopPending;
+  ChargeTest? _unsavedChargeDoctorTest;
+  Future<ChargeTest?>? _chargeDoctorWrite;
+  bool _chargeDoctorClearing = false;
+  bool get chargeDoctorSaving =>
+      _chargeDoctorStopPending != null || _chargeDoctorWrite != null;
+  bool get chargeDoctorSaveFailed =>
+      _unsavedChargeDoctorTest != null && !chargeDoctorSaving;
 
   BatterySnapshot snapshot = BatterySnapshot.empty();
   BatteryHealthReport batteryHealthReport = BatteryHealthReport.empty;
@@ -861,7 +868,7 @@ class AppController extends ChangeNotifier {
   Future<String?> startChargeDoctorTest(
     ChargingSetupProfile setup,
   ) async {
-    if (activeChargeTest != null) return null;
+    if (_chargeDoctorClearing || activeChargeTest != null) return null;
     if (!premium.isPro &&
         chargingSetups.isNotEmpty &&
         accessibleChargingSetups.every((item) => item.id != setup.id)) {
@@ -869,7 +876,7 @@ class AppController extends ChangeNotifier {
     }
 
     final first = await _readChargeDoctorSnapshot();
-    if (activeChargeTest != null) return null;
+    if (_chargeDoctorClearing || activeChargeTest != null) return null;
     if (first == null) return 'power_unavailable';
     if (!first.isPlugged) return 'not_plugged';
     if (!first.isActivelyCharging) return 'not_charging';
@@ -918,6 +925,7 @@ class AppController extends ChangeNotifier {
     final active = activeChargeTest;
     if (active == null ||
         _chargeDoctorSamplePending ||
+        _unsavedChargeDoctorTest != null ||
         identical(active, _chargeDoctorStopPending)) {
       return;
     }
@@ -1015,7 +1023,11 @@ class AppController extends ChangeNotifier {
       return null;
     }
     _chargeDoctorStopPending = active;
+    notifyListeners();
     try {
+      if (_unsavedChargeDoctorTest case final pending?) {
+        return await _saveFinishedChargeDoctorTest(active, pending);
+      }
       final finalSnapshot = await _readChargeDoctorSnapshot();
       if (!identical(activeChargeTest, active)) return null;
       if (finalSnapshot != null) _addChargeDoctorSample(active, finalSnapshot);
@@ -1023,6 +1035,7 @@ class AppController extends ChangeNotifier {
     } finally {
       if (identical(active, _chargeDoctorStopPending)) {
         _chargeDoctorStopPending = null;
+        if (!_disposed) notifyListeners();
       }
     }
   }
@@ -1101,11 +1114,45 @@ class AppController extends ChangeNotifier {
       highPowerHeatMinutes: stress.highPowerHeatMinutes,
     );
 
-    activeChargeTest = null;
-    chargeTests = [test, ...chargeTests].take(50).toList(growable: false);
-    notifyListeners();
+    _unsavedChargeDoctorTest = test;
+    return _saveFinishedChargeDoctorTest(active, test);
+  }
 
-    if (!kIsWeb) await _platform.saveChargeTest(test);
+  Future<ChargeTest?> _saveFinishedChargeDoctorTest(
+    ActiveChargeTest active,
+    ChargeTest test,
+  ) async {
+    final inFlight = _chargeDoctorWrite;
+    if (inFlight != null) return inFlight;
+    final result = _commitChargeDoctorTest(active, test);
+    _chargeDoctorWrite = result;
+    if (!_disposed) notifyListeners();
+    try {
+      return await result;
+    } finally {
+      _chargeDoctorWrite = null;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<ChargeTest?> _commitChargeDoctorTest(
+    ActiveChargeTest active,
+    ChargeTest test,
+  ) async {
+    try {
+      if (!kIsWeb) await _platform.saveChargeTest(test);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+
+    if (_disposed || !identical(activeChargeTest, active)) return null;
+    _unsavedChargeDoctorTest = null;
+    activeChargeTest = null;
+    chargeTests = [test, ...chargeTests.where((item) => item.id != test.id)]
+        .take(50)
+        .toList(growable: false);
     return test;
   }
 
@@ -1177,12 +1224,22 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> clearChargeTests() async {
+    if (_chargeDoctorClearing) return;
+    _chargeDoctorClearing = true;
     _chargeDoctorTimer?.cancel();
     _chargeDoctorTimer = null;
     activeChargeTest = null;
-    chargeTests = const [];
-    notifyListeners();
-    if (!kIsWeb) await _platform.clearChargeTests();
+    _unsavedChargeDoctorTest = null;
+    if (!_disposed) notifyListeners();
+    try {
+      await _chargeDoctorWrite;
+      if (_disposed) return;
+      if (!kIsWeb) await _platform.clearChargeTests();
+      if (!_disposed) chargeTests = const [];
+    } finally {
+      _chargeDoctorClearing = false;
+      if (!_disposed) notifyListeners();
+    }
   }
 
   @override

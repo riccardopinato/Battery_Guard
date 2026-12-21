@@ -102,13 +102,10 @@ class MainActivity : FlutterActivity() {
                     "saveChargeTest" -> {
                         val values =
                             call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
-                        ChargeTestStore.add(this, values)
-                        result.success(null)
+                        writeChargeTestData(result) { ChargeTestStore.add(it, values) }
                     }
-                    "clearChargeTests" -> {
-                        ChargeTestStore.clear(this)
-                        result.success(null)
-                    }
+                    "clearChargeTests" ->
+                        writeChargeTestData(result, ChargeTestStore::clear)
                     "getChargingSetups" ->
                         result.success(ChargingSetupStore.getAll(this))
                     "saveChargingSetup" -> {
@@ -300,6 +297,25 @@ class MainActivity : FlutterActivity() {
             Context.MODE_PRIVATE,
         )
 
+    private fun writeChargeTestData(
+        result: MethodChannel.Result,
+        operation: (Context) -> Boolean,
+    ) {
+        val appContext = applicationContext
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        ChargeTestStore.writer.execute {
+            val saved = try {
+                operation(appContext)
+            } catch (_: Exception) {
+                false
+            }
+            main.post {
+                if (saved) result.success(null)
+                else result.error("charge_test_write_failed", null, null)
+            }
+        }
+    }
+
     private fun reliabilityStatus(): Map<String, Any> {
         val config = MonitoringPreferences.get(this)
         val runtime = getSharedPreferences(
@@ -334,8 +350,11 @@ class MainActivity : FlutterActivity() {
                 runtime.getLong("lastServiceStartAt", 0L),
             "lastServiceStopAt" to
                 runtime.getLong("lastServiceStopAt", 0L),
+            // Never reuse the old mixed polling/broadcast timestamp as an event.
             "lastBatteryEventAt" to
-                runtime.getLong("lastBatteryEventAt", 0L),
+                runtime.getLong("lastLiveBatteryEventAt", 0L),
+            "lastBatterySampleAt" to
+                runtime.getLong("lastBatterySampleAt", 0L),
             "lastStartFailureAt" to
                 runtime.getLong("lastStartFailureAt", 0L),
             "manufacturer" to

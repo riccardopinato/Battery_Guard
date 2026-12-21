@@ -15,6 +15,7 @@ class ReliabilityStatus {
     required this.lastServiceStartAt,
     required this.lastServiceStopAt,
     required this.lastBatteryEventAt,
+    this.lastBatterySampleAt,
     required this.lastStartFailureAt,
     required this.manufacturer,
   });
@@ -44,6 +45,7 @@ class ReliabilityStatus {
       lastServiceStartAt: time('lastServiceStartAt'),
       lastServiceStopAt: time('lastServiceStopAt'),
       lastBatteryEventAt: time('lastBatteryEventAt'),
+      lastBatterySampleAt: time('lastBatterySampleAt'),
       lastStartFailureAt: time('lastStartFailureAt'),
       manufacturer: map['manufacturer']?.toString() ?? 'Android',
     );
@@ -84,6 +86,7 @@ class ReliabilityStatus {
   final DateTime? lastServiceStartAt;
   final DateTime? lastServiceStopAt;
   final DateTime? lastBatteryEventAt;
+  final DateTime? lastBatterySampleAt;
   final DateTime? lastStartFailureAt;
   final String manufacturer;
 

@@ -29,8 +29,7 @@ object BatteryInfoReader {
             batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scaleRaw = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
         val scale = scaleRaw.coerceAtLeast(1)
-        val levelAvailable = levelRaw >= 0
-        val protectionLevelAvailable = batteryIntent.hasExtra(BatteryManager.EXTRA_SCALE) &&
+        val levelAvailable = batteryIntent.hasExtra(BatteryManager.EXTRA_SCALE) &&
             scaleRaw > 0 && levelRaw in 0..scaleRaw
         val level =
             if (levelAvailable) {
@@ -226,7 +225,7 @@ object BatteryInfoReader {
             "cycleCount" to cycleCount,
             "status" to statusLabel(statusCode),
             // Raw, non-localized protection evidence remains separate from legacy UI booleans.
-            ChargeProtectionVerificationPolicy.LEVEL_AVAILABLE to protectionLevelAvailable,
+            ChargeProtectionVerificationPolicy.LEVEL_AVAILABLE to levelAvailable,
             ChargeProtectionVerificationPolicy.STATUS to protectionStatus(statusCode).name,
             ChargeProtectionVerificationPolicy.PLUG_CODE to (if (batteryIntent.hasExtra(BatteryManager.EXTRA_PLUGGED)) pluggedCode else -1),
             ChargeProtectionVerificationPolicy.RECEIVED_ELAPSED_MS to receivedElapsedMs,

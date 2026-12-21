@@ -132,7 +132,12 @@ class _BatteryCareReportScreenState extends State<BatteryCareReportScreen> {
               days: _days,
             );
             final current = _periodLines(context, l10n, periods.current);
-            final prior = _periodLines(context, l10n, periods.prior);
+            final comparisonLimited =
+                periods.current.possiblyTruncated ||
+                periods.prior.possiblyTruncated;
+            final prior = comparisonLimited
+                ? [l10n.careReportHistoryLimited]
+                : _periodLines(context, l10n, periods.prior);
             final observation = periods.current.trusted > 0
                 ? l10n.careReportReviewEvidence
                 : l10n.careReportCollectEvidence;
@@ -277,6 +282,7 @@ class _BatteryCareReportScreenState extends State<BatteryCareReportScreen> {
           '${material.formatCompactDate(period.lastDay)}',
       '${l10n.careReportRecordedDays}: '
           '${count.format(period.recordedDays)} / ${count.format(period.days)}',
+      if (period.possiblyTruncated) l10n.careReportHistoryLimited,
       if (period.total > 0) ...[
         '${l10n.careReportTrustedSessions}: '
             '${count.format(period.trusted)} / ${count.format(period.total)}',

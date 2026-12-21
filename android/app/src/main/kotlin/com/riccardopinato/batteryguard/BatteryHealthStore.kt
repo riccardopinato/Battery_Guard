@@ -62,17 +62,18 @@ object BatteryHealthStore {
 
             val available =
                 snapshot["chargeCounterAvailable"] as? Boolean ?: false
-            val level = (snapshot["level"] as? Number)?.toInt() ?: 0
+            val observation = BatteryTelemetryObservation.from(snapshot)
+            val level = observation.level ?: return
             val chargeCounterMah =
                 (snapshot["chargeCounterMah"] as? Number)?.toDouble() ?: 0.0
-            val isPlugged = snapshot["isPlugged"] as? Boolean ?: false
+            val isPlugged = observation.plugged
             val isCharging = snapshot["isCharging"] as? Boolean ?: false
 
             // Capacity estimation is intentionally sampled while discharging.
             // A single sample is never treated as an OEM state-of-health value.
             if (
                 !available ||
-                isPlugged ||
+                isPlugged != false ||
                 isCharging ||
                 level !in 20..90 ||
                 chargeCounterMah <= 0.0

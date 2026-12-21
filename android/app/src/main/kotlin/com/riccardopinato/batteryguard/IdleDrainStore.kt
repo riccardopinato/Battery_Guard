@@ -19,19 +19,24 @@ object IdleDrainStore {
         snapshot: Map<String, Any>,
     ) {
         synchronized(lock) {
-            val level = (snapshot["level"] as? Number)?.toInt() ?: return
-            if (level !in 1..100) return
+            val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            val observation = BatteryTelemetryObservation.from(snapshot)
+            val level = observation.idleDrainLevel
+            if (level == null) {
+                // A gap cannot prove continuous unplugged time; drop only in-progress data.
+                if (prefs.contains(ACTIVE)) prefs.edit().remove(ACTIVE).apply()
+                return
+            }
             val now =
                 (snapshot["timestamp"] as? Number)?.toLong()
                     ?: System.currentTimeMillis()
-            val plugged = snapshot["isPlugged"] as? Boolean ?: false
+            val plugged = observation.plugged ?: return
             val charging = snapshot["isCharging"] as? Boolean ?: false
             val interactive =
                 snapshot["screenInteractive"] as? Boolean ?: true
             val powerSaveMode =
                 snapshot["isPowerSaveMode"] as? Boolean ?: false
 
-            val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             val active = parseObject(prefs.getString(ACTIVE, null))
 
             if (plugged || charging) {

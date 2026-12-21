@@ -246,7 +246,14 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 title: Text(l10n.monitoringStatus),
                 subtitle: Text(
-                  '${_serviceLabel(l10n)} • ${_batteryEventLabel(l10n)}',
+                  [
+                    '${_serviceLabel(l10n)} • ${_batteryEventLabel(l10n)}',
+                    if (reliability.lastBatterySampleAt case final DateTime sample)
+                      l10n.careObservedAt(
+                        '${MaterialLocalizations.of(context).formatShortDate(sample)} '
+                        '${TimeOfDay.fromDateTime(sample).format(context)}',
+                      ),
+                  ].join('\n'),
                 ),
                 trailing: reliability.monitoringRequested &&
                         !reliability.serviceHealthy

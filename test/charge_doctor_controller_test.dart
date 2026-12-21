@@ -57,7 +57,11 @@ void main() {
   int reads = 0;
   int saves = 0;
 
-  AppController startHarness(FutureOr<Map<String, Object>> Function(int) read) {
+  AppController startHarness(
+    FutureOr<Map<String, Object>> Function(int) read, {
+    FutureOr<void> Function(String)? onSave,
+    FutureOr<void> Function()? onClear,
+  }) {
     reads = 0;
     saves = 0;
     messenger.setMockMethodCallHandler(_channel, (call) async {
@@ -66,6 +70,10 @@ void main() {
           return await read(++reads);
         case 'saveChargeTest':
           saves++;
+          await onSave?.call((call.arguments as Map)['id'] as String);
+          return null;
+        case 'clearChargeTests':
+          await onClear?.call();
           return null;
         default:
           throw PlatformException(code: 'unexpected', message: call.method);
@@ -88,6 +96,84 @@ void main() {
     activeController = null;
     messenger.setMockMethodCallHandler(_channel, null);
   });
+
+  test(
+    'failed native save never enters history and retries the same ID',
+    () async {
+      final ids = <String>[];
+      final controller = startHarness(
+        (index) => _sample((index - 1) * 20),
+        onSave: (id) {
+          ids.add(id);
+          if (ids.length == 1) {
+            throw PlatformException(code: 'disk_write_failed');
+          }
+        },
+      );
+      expect(await controller.startChargeDoctorTest(_setup), isNull);
+      expect(await controller.stopChargeDoctorTest(), isNull);
+      expect(controller.chargeTests, isEmpty);
+      expect(controller.chargeDoctorSaveFailed, isTrue);
+      final persisted = await controller.stopChargeDoctorTest();
+      expect(persisted, isNotNull);
+      expect(ids, [persisted!.id, persisted.id]);
+      expect(reads, 2, reason: 'Retry uses the original frozen measurement.');
+      expect(controller.chargeTests.single.id, persisted.id);
+      expect(controller.chargeDoctorSaveFailed, isFalse);
+    },
+  );
+
+  test('duplicate stop during save does not publish or write twice', () async {
+    final commit = Completer<void>();
+    final started = Completer<void>();
+    final controller = startHarness(
+      (index) => _sample((index - 1) * 20),
+      onSave: (id) {
+        started.complete();
+        return commit.future;
+      },
+    );
+    expect(await controller.startChargeDoctorTest(_setup), isNull);
+    final saving = controller.stopChargeDoctorTest();
+    await started.future;
+    expect(controller.chargeDoctorSaving, isTrue);
+    expect(controller.chargeTests, isEmpty);
+    expect(await controller.stopChargeDoctorTest(), isNull);
+    commit.complete();
+    final saved = await saving;
+    expect(saved, isNotNull);
+    expect(controller.chargeTests.single.id, saved!.id);
+    expect(saves, 1);
+  });
+
+  test(
+    'history clear waits for a pending write and does not resurrect it',
+    () async {
+      final commit = Completer<void>();
+      final started = Completer<void>();
+      var clears = 0;
+      final controller = startHarness(
+        (index) => _sample((index - 1) * 20),
+        onSave: (id) {
+          started.complete();
+          return commit.future;
+        },
+        onClear: () {
+          clears++;
+        },
+      );
+      expect(await controller.startChargeDoctorTest(_setup), isNull);
+      final saving = controller.stopChargeDoctorTest();
+      await started.future;
+      final clearing = controller.clearChargeTests();
+      expect(clears, 0);
+      commit.complete();
+      expect(await saving, isNull);
+      await clearing;
+      expect(clears, 1);
+      expect(controller.chargeTests, isEmpty);
+    },
+  );
 
   test('manual stop does not include discharge telemetry or level', () async {
     final controller = startHarness(

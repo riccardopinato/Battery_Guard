@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../l10n/battery_labels.dart';
 import '../l10n/generated/app_localizations.dart';
@@ -353,8 +354,15 @@ class _ChargeDoctorScreenState extends State<ChargeDoctorScreen> {
       ),
     );
     if (confirmed == true) {
-      await widget.controller.clearChargeTests();
-      if (mounted) setState(() {});
+      try {
+        await widget.controller.clearChargeTests();
+      } on PlatformException {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.chargeDoctorHistoryClearFailed)),
+          );
+        }
+      }
     }
   }
 }
@@ -643,13 +651,21 @@ class _ActivePanel extends StatelessWidget {
         const SizedBox(height: 12),
         Text(l10n.samplesCount(active.samples)),
         const SizedBox(height: 14),
+        if (controller.chargeDoctorSaveFailed)
+          Text(l10n.chargeDoctorSaveFailed),
         FilledButton.icon(
-          onPressed: () async {
-            await controller.stopChargeDoctorTest();
-            onStopped();
-          },
+          onPressed: controller.chargeDoctorSaving
+              ? null
+              : () async {
+                  if (await controller.stopChargeDoctorTest() != null &&
+                      context.mounted) {
+                    onStopped();
+                  }
+                },
           icon: const Icon(Icons.stop_rounded),
-          label: Text(l10n.stopTest),
+          label: Text(controller.chargeDoctorSaveFailed
+              ? l10n.careProfilesRetry
+              : l10n.stopTest),
         ),
       ],
     );

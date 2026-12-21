@@ -181,6 +181,30 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Full retention buffer explains and suppresses prior comparison',
+    (tester) async {
+      final controller = AppController()
+        ..chargingSessions = [
+          for (var i = 0; i < 80; i++)
+            ChargingSession.fromMap(session(11 + (i % 9), withCurve: false)),
+        ];
+      addTearDown(controller.dispose);
+
+      await openReport(tester, controller, now: DateTime(2026, 12, 19, 12));
+      final prior = find.text('Previous period');
+      await tester.scrollUntilVisible(prior, 150);
+      expect(
+        find.text(
+          'The history may have dropped older sessions. Comparison is unavailable.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Days with recorded sessions: 2 / 7'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Web preview never presents its examples as device evidence', (
     tester,
   ) async {
