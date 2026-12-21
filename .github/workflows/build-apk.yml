@@ -124,6 +124,41 @@ jobs:
         if: github.event_name == 'pull_request'
         run: flutter build apk --debug --target-platform android-arm64
 
+      - name: Qualify unsigned ARM64 packaging without signing or publishing
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'dot/d5-release-candidate-packaging'
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha }}
+          ORG_GRADLE_PROJECT_batteryGuardD5Unsigned: "true"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          flutter build apk --no-pub --release --target-platform android-arm64 --build-number=4007
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          build_tools="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          build_tools="${build_tools%/apksigner}"
+          test -s "$apk" && test -x "$build_tools/apksigner"
+          if "$build_tools/apksigner" verify "$apk"; then
+            echo "Unexpected real signature in a key-free test." >&2
+            exit 1
+          fi
+          "$build_tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/bg-d5-badging.txt"
+          grep -q "^package: name='com.riccardopinato.batteryguard' versionCode='4007'" "$RUNNER_TEMP/bg-d5-badging.txt"
+          grep -q "^targetSdkVersion:'36'" "$RUNNER_TEMP/bg-d5-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'$" "$RUNNER_TEMP/bg-d5-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/bg-d5-badging.txt"; then
+            echo "Unexpected debuggable manifest." >&2
+            exit 1
+          fi
+          "$build_tools/zipalign" -c -P 16 4 "$apk"
+          unzip -tq "$apk"
+          printf 'D5 PACKAGING ONLY: exact source %s; code 4007 is a disposable test, not allocated.\n' "$(git rev-parse HEAD)"
+          sha256sum "$apk"
+          wc -c < "$apk"
+
       - name: Checkout pinned Factory DEX inspector (read-only)
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
