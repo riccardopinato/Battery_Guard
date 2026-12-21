@@ -1,0 +1,85 @@
+name: Battery Guard D5 private custody canary
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: battery-guard-d5-private-custody-canary
+  cancel-in-progress: false
+jobs:
+  custody-canary:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'riccardopinato/Battery_Guard' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.sha == github.workflow_sha &&
+      github.actor == 'riccardopinato' &&
+      github.triggering_actor == 'riccardopinato'
+    environment: d5-private-delivery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Transfer synthetic bytes to the private repository only
+        env:
+          D5_TOKEN: ${{ secrets.D5_PRIVATE_DELIVERY_TOKEN }}
+        shell: bash
+        run: |
+          set +x
+          python3 - <<'PY'
+          import base64, hashlib, http.client, json, os, re, secrets, sys
+          root = "/repos/riccardopinato/Battery-Guard-D5-Private"
+          token = os.environ.pop("D5_TOKEN", "")
+          if not token:
+              sys.exit("D5 custody credential unavailable.")
+          run_id = os.environ.get("GITHUB_RUN_ID", "")
+          attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+          if not re.fullmatch(r"[0-9]+", run_id) or not re.fullmatch(r"[0-9]+", attempt):
+              sys.exit("Missing immutable run identity.")
+          def request(method, path, body=None, auth=True):
+              headers = {"Accept":"application/vnd.github+json",
+                         "X-GitHub-Api-Version":"2022-11-28",
+                         "User-Agent":"Battery-Guard-D5-custody-canary"}
+              if auth:
+                  headers["Authorization"] = "Bearer " + token
+              if body is not None:
+                  headers["Content-Type"] = "application/json"
+                  body = json.dumps(body).encode()
+              conn = http.client.HTTPSConnection("api.github.com", timeout=15)
+              try:
+                  conn.request(method, path, body=body, headers=headers)
+                  response = conn.getresponse()
+                  data = response.read(65537)
+                  if len(data) > 65536:
+                      sys.exit("Unexpected response size.")
+                  return response.status, data
+              finally:
+                  conn.close()
+          try:
+              code, data = request("GET", root)
+              if code != 200:
+                  sys.exit(f"Authenticated custody lookup failed (HTTP {code}).")
+              repo = json.loads(data)
+              if repo.get("id") != 1504937279 or repo.get("private") is not True or repo.get("visibility") != "private":
+                  sys.exit("Custody identity or privacy mismatch.")
+              if request("GET", root, auth=False)[0] != 404:
+                  sys.exit("Anonymous repository access was not denied as expected.")
+              branch = "d5-custody"
+              code, _ = request("GET", root + "/branches/" + branch)
+              if code != 200:
+                  sys.exit("The private d5-custody branch is not initialized; no write attempted.")
+              path = root + f"/contents/canaries/{run_id}-{attempt}.txt"
+              sample = b"Battery Guard D5 synthetic custody canary: " + secrets.token_hex(32).encode() + b"\n"
+              digest = hashlib.sha256(sample).hexdigest()
+              code, _ = request("PUT", path, {"branch":branch, "message":"Test private custody with synthetic bytes",
+                   "content":base64.b64encode(sample).decode()})
+              if code != 201:
+                  sys.exit(f"Private canary creation not confirmed (HTTP {code}); no retry.")
+              code, data = request("GET", path + "?ref=" + branch)
+              if code != 200 or hashlib.sha256(base64.b64decode(json.loads(data)["content"])).hexdigest() != digest:
+                  sys.exit("Private canary readback failed integrity verification.")
+              if request("GET", path + "?ref=" + branch, auth=False)[0] != 404:
+                  sys.exit("Anonymous canary read was not denied as expected.")
+              print("D5 synthetic custody canary passed: SHA-256 " + digest)
+          except (OSError, ValueError, KeyError, http.client.HTTPException):
+              sys.exit("Private canary did not complete; no retry or credential output.")
+          PY
