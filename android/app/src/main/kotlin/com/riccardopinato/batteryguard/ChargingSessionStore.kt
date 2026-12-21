@@ -19,11 +19,13 @@ object ChargingSessionStore {
     private const val SLOW_WINDOW_MS = 20 * 60 * 1000L
     private const val RAPID_TEMP_WINDOW_MS = 20 * 60 * 1000L
     private const val MAX_SESSION_GAP_MS = 45 * 60 * 1000L
-    private const val OEM_PAUSE_DETECTION_MS = 8 * 60 * 1000L
     private const val CURVE_MIN_INTERVAL_MS = 30 * 1000L
     private const val CURVE_MAX_INTERVAL_MS = 2 * 60 * 1000L
     private const val MAX_CURVE_POINTS = 120
     private val lock = Any()
+    private val oemPauseTracker = ChargeProtectionVerificationPolicy.PauseTracker()
+
+    fun invalidateOemPauseEvidence() = synchronized(lock) { oemPauseTracker.reset() }
 
     data class UpdateResult(
         val current: Map<String, Any?>?,
@@ -46,11 +48,12 @@ object ChargingSessionStore {
         context: Context,
         snapshot: Map<String, Any>,
         targetLevel: Int,
+        liveBatteryEvent: Boolean = false,
     ): UpdateResult {
         synchronized(lock) {
             val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
-            val plugged = snapshot["isPlugged"] as? Boolean ?: false
+            val observation = BatteryTelemetryObservation.from(snapshot)
             var active = parseObject(prefs.getString(ACTIVE, null))
 
             if (active != null) {
@@ -65,19 +68,30 @@ object ChargingSessionStore {
                         interrupted = true,
                     )
                     active = null
+                    oemPauseTracker.reset()
                 }
             }
 
-            if (!plugged) {
+            if (observation.sessionAction == BatteryTelemetryObservation.SessionAction.HOLD) {
+                oemPauseTracker.reset()
+                return emptyResult().copy(
+                    current = active?.let { toMap(it, it.optLong("lastObservedAt", now)) },
+                )
+            }
+
+            if (observation.sessionAction == BatteryTelemetryObservation.SessionAction.FINISH) {
+                oemPauseTracker.reset()
                 if (active != null) {
-                    active = updateObject(
-                        active = active,
-                        snapshot = snapshot,
-                        targetLevel = targetLevel,
-                        now = now,
-                        includePowerSample = false,
-                        forceCurvePoint = true,
-                    )
+                    if (observation.level != null) {
+                        active = updateObject(
+                            active = active,
+                            snapshot = snapshot,
+                            targetLevel = targetLevel,
+                            now = now,
+                            includePowerSample = false,
+                            forceCurvePoint = true,
+                        )
+                    }
                     finalizeLocked(
                         prefs = prefs,
                         active = active,
@@ -85,7 +99,6 @@ object ChargingSessionStore {
                         completionReason = "USER_UNPLUGGED",
                         interrupted = false,
                     )
-                    prefs.edit().remove(ACTIVE).apply()
                 }
                 return emptyResult()
             }
@@ -103,7 +116,7 @@ object ChargingSessionStore {
                 )
             }
 
-            updateOemChargeLimitState(active, snapshot, now)
+            updateOemChargeLimitState(active, snapshot, liveBatteryEvent)
 
             val elapsed = now - active.optLong("startedAt", now)
             val currentTemp = active.optDouble("currentTemperatureC", 0.0)
@@ -352,36 +365,16 @@ object ChargingSessionStore {
     private fun updateOemChargeLimitState(
         active: JSONObject,
         snapshot: Map<String, Any>,
-        now: Long,
+        liveBatteryEvent: Boolean,
     ) {
-        val plugged = snapshot["isPlugged"] as? Boolean ?: false
-        val charging = snapshot["isCharging"] as? Boolean ?: false
-        val level = intValue(snapshot, "level")
-
-        if (!plugged || charging || level !in 60..99) {
-            active.put("notChargingSince", 0L)
-            active.put("notChargingLevel", level)
-            return
-        }
-
-        val since = active.optLong("notChargingSince", 0L)
-        if (since <= 0L) {
-            active.put("notChargingSince", now)
-            active.put("notChargingLevel", level)
-            return
-        }
-
-        val initialLevel = active.optInt("notChargingLevel", level)
-        if (abs(level - initialLevel) > 1) {
-            active.put("notChargingSince", now)
-            active.put("notChargingLevel", level)
-            return
-        }
-
-        if (now - since >= OEM_PAUSE_DETECTION_MS) {
-            active.put("oemChargeLimitDetected", true)
-            active.put("oemChargeLimitLevel", level)
-        }
+        // Ignore the old persisted wall-clock timer. Completed sessions are not rewritten.
+        val seen = oemPauseTracker.observe(
+            sessionId = active.optString("id", active.optLong("startedAt").toString()),
+            sample = BatteryInfoReader.protectionSample(snapshot),
+            liveEvent = liveBatteryEvent,
+        ) ?: return
+        active.put("oemChargeLimitDetected", true)
+        active.put("oemChargeLimitLevel", seen)
     }
 
     private fun finalizeLocked(
@@ -749,7 +742,7 @@ object ChargingSessionStore {
         for (index in start until array.length()) {
             trimmed.put(array.get(index))
         }
-        prefs.edit().putString(COMPLETED, trimmed.toString()).apply()
+        prefs.edit().putString(COMPLETED, trimmed.toString()).remove(ACTIVE).apply()
     }
 
     private fun migrateActive(

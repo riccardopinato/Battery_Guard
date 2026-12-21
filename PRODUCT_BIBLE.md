@@ -152,6 +152,16 @@ Guardrails:
 - VERIFIED STOP requires a recent observed `CHARGING -> NOT_CHARGING` transition on the same target/plug session, with the device still plugged and target reached; a static stopped snapshot is insufficient;
 - no green/protected badge from intent launch, setting screen launch, command return, exception-free execution, or a target-unsupported OEM path alone.
 
+**Smart Battery Care — isolated observation preview**
+
+Owner-approved pre-D5 development only: implement, test automatically and open a Draft for the eight advisory phases (data quality, charging start, monitoring, progress toward the existing alert target, observed threshold or verified pause, post-session, care while unplugged, and recommendations), supported by the eight native observation statuses (unavailable, disconnected, charging, full, verified pause, connected/not charging without proof of a pause, discharging while connected, unknown status), the Daily, Longevity and Night informational profiles, and a local summary of current and recorded Battery Guard evidence. Use the existing notifications/settings and six locales; selecting a profile never changes charging, thresholds, background schedules or notification permissions. Do not imply that Android status, an estimate, or a remembered setting proves protection. Reuse the current data and access rules: estimates and reported values stay visibly distinct, unavailable data is not zero, and this preview does not unlock Pro metrics.
+
+Approval covers isolated source and automated verification only. The D5 candidate, calibration rule, independent review, activation and merge conditions, artifact signing, physical validation, distribution and release gates are unchanged. This branch is not approved for signing, installation or distribution.
+
+**Smart Battery Care 2.0 — isolated assistive extension**
+
+Owner-approved isolated Draft only. A selected profile is still advisory. Only a separate, user-confirmed preview may change existing notification options or quiet hours. It must not enable the monitor, request permissions automatically or change charge-protection targets. Night advice does not schedule charging or guarantee a result. Recommendations, comparisons and reports are read-only interpretations of existing eligible evidence, not new calibrations. Net battery power is not charger output; no unsupported or incomparable sample receives a ranking or apparent measurement. A report export starts only after an explicit user action and confirmation of a local destination, with no raw telemetry identifiers or additional permissions. Safety information remains available in Free and existing Pro boundaries remain binding.
+
 **D5 calibration rule**
 Health Lab, Smart ETA, Idle Drain and charge-protection thresholds may be tuned only from physical evidence tied to an exact artifact/device. No formula is promoted merely because CI is green.
 

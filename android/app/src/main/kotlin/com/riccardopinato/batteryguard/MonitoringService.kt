@@ -11,7 +11,7 @@ import android.os.Looper
 
 class MonitoringService : Service() {
     private var registered = false
-    private var previousPlugged: Boolean? = null
+    private val unplugAlertTracker = UnplugAlertTracker()
     private val samplingHandler = Handler(Looper.getMainLooper())
     private val samplingRunnable = object : Runnable {
         override fun run() {
@@ -28,16 +28,22 @@ class MonitoringService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val snapshot = BatteryInfoReader.read(
-                context,
-                if (intent.action == Intent.ACTION_BATTERY_CHANGED) intent else null,
-            )
-            processSnapshot(snapshot)
+            val batteryEvent = intent.action == Intent.ACTION_BATTERY_CHANGED
+            if (intent.action == Intent.ACTION_POWER_CONNECTED ||
+                intent.action == Intent.ACTION_POWER_DISCONNECTED
+            ) {
+                ChargeProtectionManager.invalidateEvidence()
+                ChargingSessionStore.invalidateOemPauseEvidence()
+            }
+            val snapshot = BatteryInfoReader.read(context, if (batteryEvent) intent else null)
+            processSnapshot(snapshot, liveBatteryEvent = batteryEvent && !isInitialStickyBroadcast)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        ChargeProtectionManager.invalidateEvidence()
+        ChargingSessionStore.invalidateOemPauseEvidence()
         runtimePrefs.edit()
             .putLong("lastServiceStartAt", System.currentTimeMillis())
             .remove("lastStartFailureAt")
@@ -65,6 +71,8 @@ class MonitoringService : Service() {
     }
 
     override fun onDestroy() {
+        ChargeProtectionManager.invalidateEvidence()
+        ChargingSessionStore.invalidateOemPauseEvidence()
         runtimePrefs.edit()
             .putLong("lastServiceStopAt", System.currentTimeMillis())
             .apply()
@@ -94,21 +102,26 @@ class MonitoringService : Service() {
         registered = true
     }
 
-    private fun processSnapshot(snapshot: Map<String, Any>) {
+    private fun processSnapshot(snapshot: Map<String, Any>, liveBatteryEvent: Boolean = false) {
         val config = MonitoringPreferences.get(this)
         if (!config.enabled) return
 
-        runtimePrefs.edit()
-            .putLong("lastBatteryEventAt", System.currentTimeMillis())
-            .apply()
+        val observation = BatteryTelemetryObservation.from(snapshot)
+        if (observation.hasUsableSample || liveBatteryEvent) {
+            val now = System.currentTimeMillis()
+            runtimePrefs.edit().apply {
+                if (observation.hasUsableSample) putLong("lastBatterySampleAt", now)
+                if (liveBatteryEvent) putLong("lastLiveBatteryEventAt", now)
+            }.apply()
+        }
 
-        val level = snapshot["level"] as? Int ?: 0
+        val level = observation.level ?: 0
         val temperature =
             (snapshot["temperatureC"] as? Number)?.toDouble() ?: 0.0
         val temperatureAvailable =
             snapshot["temperatureAvailable"] as? Boolean ?: false
         val isCharging = snapshot["isCharging"] as? Boolean ?: false
-        val isPlugged = snapshot["isPlugged"] as? Boolean ?: false
+        val isPlugged = observation.plugged
 
         val manager =
             getSystemService(Context.NOTIFICATION_SERVICE)
@@ -118,7 +131,7 @@ class MonitoringService : Service() {
             NotificationHelper.monitorNotification(this, snapshot),
         )
 
-        HistoryStore.addSample(this, snapshot)
+        if (observation.hasUsableSample) HistoryStore.addSample(this, snapshot)
         BatteryHealthStore.record(this, snapshot)
         IdleDrainStore.record(this, snapshot)
         val protectionState = ChargeProtectionManager.observe(
@@ -126,10 +139,12 @@ class MonitoringService : Service() {
             snapshot = snapshot,
             enabled = config.chargeProtectionEnabled,
             targetLevel = config.targetLevel,
+            liveBatteryEvent = liveBatteryEvent,
         )
         val protectionCapability = ChargeProtectionManager.capability(this)
         if (
             config.chargeProtectionEnabled &&
+            observation.hasUsableSample &&
             level >= config.targetLevel &&
             isCharging &&
             protectionCapability["supportsDirectControl"] == true &&
@@ -160,12 +175,15 @@ class MonitoringService : Service() {
                 )
             }
         }
-        BatteryGuardWidgetProvider.updateAll(this, snapshot = snapshot)
+        if (observation.hasUsableSample) {
+            BatteryGuardWidgetProvider.updateAll(this, snapshot = snapshot)
+        }
 
         val sessionUpdate = ChargingSessionStore.update(
             context = this,
             snapshot = snapshot,
             targetLevel = config.targetLevel,
+            liveBatteryEvent = liveBatteryEvent,
         )
 
         if (sessionUpdate.adaptiveTemperatureAlert) {
@@ -236,26 +254,18 @@ class MonitoringService : Service() {
         var temperatureAlerted =
             runtimePrefs.getBoolean("temperatureAlerted", false)
 
-        if (isPlugged || level >= config.lowLevel + 3) {
-            lowAlerted = false
+        if (observation.hasUsableSample) {
+            if (isPlugged == true || level >= config.lowLevel + 3) lowAlerted = false
+            if (isPlugged == false || level <= config.targetLevel - 3) targetAlerted = false
+            if (isPlugged == false || level < 98) fullAlerted = false
         }
-        if (!isPlugged || level <= config.targetLevel - 3) {
-            targetAlerted = false
-        }
-        if (!isPlugged || level < 98) {
-            fullAlerted = false
-        }
-        if (
-            !temperatureAvailable ||
-            temperature < config.temperatureThresholdC - 2
-        ) {
+        if (temperatureAvailable && temperature < config.temperatureThresholdC - 2) {
             temperatureAlerted = false
         }
 
         if (
             config.notifyLow &&
-            !isPlugged &&
-            level <= config.lowLevel &&
+            observation.isLowWhileUnplugged(config.lowLevel) &&
             !lowAlerted &&
             canAttemptAlert(
                 "lastLowAlertAt",
@@ -278,6 +288,8 @@ class MonitoringService : Service() {
         }
 
         if (
+            observation.hasUsableSample &&
+            isPlugged == true &&
             isCharging &&
             level >= config.targetLevel &&
             !targetAlerted &&
@@ -307,6 +319,8 @@ class MonitoringService : Service() {
         if (
             config.notifyFull &&
             config.targetLevel < 100 &&
+            observation.hasUsableSample &&
+            isPlugged == true &&
             isCharging &&
             level >= 100 &&
             !fullAlerted &&
@@ -352,18 +366,16 @@ class MonitoringService : Service() {
             }
         }
 
-        val oldPlugged = previousPlugged
+        val unplugLevel = unplugAlertTracker.observe(observation, config.notifyUnplugged)
         if (
-            oldPlugged == true &&
-            !isPlugged &&
-            config.notifyUnplugged &&
+            unplugLevel != null &&
             canAttemptAlert("lastUnplugAlertAt", 5 * 60 * 1000L)
         ) {
             if (
                 NotificationHelper.showAlert(
                     context = this,
                     title = NativeStrings.unplugTitle(this),
-                    message = NativeStrings.unplugMessage(this, level),
+                    message = NativeStrings.unplugMessage(this, unplugLevel),
                     snapshot = snapshot,
                     notificationId = 2104,
                 )
@@ -371,7 +383,6 @@ class MonitoringService : Service() {
                 recordAlertSent("lastUnplugAlertAt")
             }
         }
-        previousPlugged = isPlugged
 
         runtimePrefs.edit()
             .putBoolean("lowAlerted", lowAlerted)

@@ -158,7 +158,7 @@ class ChargingIntelligenceEngine {
     if (baselinePower == null) {
       anomalies.add(ChargingAnomaly.insufficientBaseline);
     }
-    if (current.stressScore >= 50) {
+    if (current.stressAvailable && current.stressScore >= 50) {
       anomalies.add(ChargingAnomaly.elevatedStress);
     }
 

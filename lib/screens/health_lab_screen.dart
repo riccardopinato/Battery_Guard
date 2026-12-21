@@ -16,10 +16,20 @@ class HealthLabScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => _buildHealthLab(context),
+    );
+  }
+
+  Widget _buildHealthLab(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
     final report = controller.batteryHealthReport;
+    final unavailable = report.nominalCapacityMah <= 0
+        ? l10n.healthNeedNominal
+        : l10n.healthDataUnavailable;
     final health = report.estimatedHealthPercent.clamp(0, 100);
     final normalized = (health / 100).clamp(0.0, 1.0);
 
@@ -55,19 +65,23 @@ class HealthLabScreen extends StatelessWidget {
                         report.hasEstimate
                             ? '${health.toStringAsFixed(0)}%'
                             : '—',
+                        semanticsLabel: report.hasEstimate ? null : l10n.dataUnavailable,
                         style: Theme.of(context)
                             .textTheme
                             .headlineLarge
                             ?.copyWith(fontWeight: FontWeight.w900),
                       ),
                       Text(l10n.estimatedHealth),
+                      if (report.hasEstimate)
+                        Text(
+                          '${l10n.confidence}: '
+                          '${localizedBatteryConfidence(l10n, report.confidence)}',
+                        ),
                       const SizedBox(height: 8),
                       Text(
                         report.hasEstimate
                             ? '${report.estimatedFullCapacityMah.toStringAsFixed(0)} mAh / ${report.nominalCapacityMah} mAh'
-                            : report.nominalCapacityMah <= 0
-                                ? l10n.healthNeedNominal
-                                : l10n.healthDataUnavailable,
+                            : unavailable,
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 12),
@@ -141,10 +155,14 @@ class HealthLabScreen extends StatelessWidget {
                         alignment: Alignment.center,
                         children: [
                           SizedBox.expand(
-                            child: CircularProgressIndicator(
-                              value: report.hasEstimate ? normalized : null,
-                              strokeWidth: 12,
-                              backgroundColor: scheme.surfaceContainerHighest,
+                            child: ExcludeSemantics(
+                              // The labeled estimate exposes the value; a
+                              // missing estimate is not a running task.
+                              child: CircularProgressIndicator(
+                                value: report.hasEstimate ? normalized : 0,
+                                strokeWidth: 12,
+                                backgroundColor: scheme.surfaceContainerHighest,
+                              ),
                             ),
                           ),
                           Column(
@@ -154,6 +172,9 @@ class HealthLabScreen extends StatelessWidget {
                                 report.hasEstimate
                                     ? '${health.toStringAsFixed(0)}%'
                                     : '—',
+                                semanticsLabel: report.hasEstimate
+                                    ? null
+                                    : l10n.dataUnavailable,
                                 style: Theme.of(context)
                                     .textTheme
                                     .headlineLarge
@@ -172,9 +193,7 @@ class HealthLabScreen extends StatelessWidget {
                     Text(
                       report.hasEstimate
                           ? '${report.estimatedFullCapacityMah.toStringAsFixed(0)} mAh / ${report.nominalCapacityMah} mAh'
-                          : report.nominalCapacityMah <= 0
-                              ? l10n.healthNeedNominal
-                              : l10n.healthDataUnavailable,
+                          : unavailable,
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),
@@ -229,7 +248,7 @@ class HealthLabScreen extends StatelessWidget {
                 _HealthMetric(
                   icon: Icons.battery_6_bar_rounded,
                   label: l10n.estimatedCapacity,
-                  value: report.estimatedFullCapacityMah > 0
+                  value: report.hasEstimate
                       ? '${report.estimatedFullCapacityMah.toStringAsFixed(0)} mAh'
                       : l10n.dataUnavailable,
                 ),
@@ -244,13 +263,13 @@ class HealthLabScreen extends StatelessWidget {
                   icon: Icons.verified_outlined,
                   label: l10n.confidenceScore,
                   value:
-                      '${report.confidenceScore.toStringAsFixed(0)}/100 • ${_confidenceLabel(l10n, report.confidence)}',
+                      '${report.confidenceScore.toStringAsFixed(0)}/100 • ${localizedBatteryConfidence(l10n, report.confidence)}',
                 ),
                 _HealthMetric(
                   icon: Icons.trending_down_rounded,
                   label: l10n.trend,
-                  value: report.sampleCount >= 6
-                      ? '${report.trendPercent >= 0 ? '+' : ''}${report.trendPercent.toStringAsFixed(1)}%'
+                  value: report.hasTrend
+                      ? '${report.trendPercent > 0 ? '+' : ''}${report.trendPercent.toStringAsFixed(1)}%'
                       : l10n.dataUnavailable,
                 ),
               ],
@@ -431,14 +450,6 @@ class HealthLabScreen extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  String _confidenceLabel(AppLocalizations l10n, String value) {
-    return switch (value) {
-      'high' => l10n.confidenceHigh,
-      'medium' => l10n.confidenceMedium,
-      _ => l10n.confidenceLow,
-    };
   }
 
   Future<void> _setNominalCapacity(BuildContext context) async {

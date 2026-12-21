@@ -186,7 +186,7 @@ object NotificationHelper {
         snapshot: Map<String, Any>,
     ): Notification {
         createChannels(context)
-        val level = snapshot["level"] as? Int ?: 0
+        val level = BatteryTelemetryObservation.from(snapshot).level
         val temperature =
             (snapshot["temperatureC"] as? Number)?.toDouble() ?: 0.0
         val temperatureAvailable =
@@ -202,7 +202,7 @@ object NotificationHelper {
         return Notification.Builder(context, MONITOR_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_battery_guard)
             .setContentTitle(NativeStrings.monitorTitle(context))
-            .setContentText("$level%$temperatureText • $status")
+            .setContentText(level?.let { "$it%$temperatureText • $status" } ?: status)
             .setContentIntent(openAppIntent(context))
             .addAction(
                 quickAction(

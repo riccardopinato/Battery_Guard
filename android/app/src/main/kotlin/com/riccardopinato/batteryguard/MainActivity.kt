@@ -20,7 +20,9 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val controlChannel = "com.riccardopinato.batteryguard/control"
     private val eventChannel = "com.riccardopinato.batteryguard/events"
+    private val reportExport = BatteryCareReportExport(this)
     private val notificationRequestCode = 4401
+    private val careProfileIds = setOf("daily", "longevity", "night")
     private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,6 +33,17 @@ class MainActivity : FlutterActivity() {
         }
         BatteryGuardWidgetProvider.updateAll(this, force = true)
         QuickSettingsTileService.requestRefresh(this)
+    }
+
+    @Deprecated("Compatibility with the system document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        reportExport.acceptResult(requestCode, resultCode, data)
+    }
+
+    override fun onDestroy() {
+        reportExport.close()
+        super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -89,13 +102,10 @@ class MainActivity : FlutterActivity() {
                     "saveChargeTest" -> {
                         val values =
                             call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
-                        ChargeTestStore.add(this, values)
-                        result.success(null)
+                        writeChargeTestData(result) { ChargeTestStore.add(it, values) }
                     }
-                    "clearChargeTests" -> {
-                        ChargeTestStore.clear(this)
-                        result.success(null)
-                    }
+                    "clearChargeTests" ->
+                        writeChargeTestData(result, ChargeTestStore::clear)
                     "getChargingSetups" ->
                         result.success(ChargingSetupStore.getAll(this))
                     "saveChargingSetup" -> {
@@ -140,6 +150,45 @@ class MainActivity : FlutterActivity() {
                                 false,
                             ),
                         )
+                    "saveBatteryCareReport" ->
+                        reportExport.chooseDestination(call.arguments as? String, result)
+                    "getBatteryCareProfile" -> {
+                        val value = careProfilePrefs().all["advisoryProfile"] as? String
+                        result.success(value?.takeIf { it in careProfileIds })
+                    }
+                    "setBatteryCareProfile" -> {
+                        val profileId = call.arguments as? String
+                        if (profileId == null || profileId !in careProfileIds) {
+                            result.error("invalid_care_profile", null, null)
+                        } else {
+                            val preferences = careProfilePrefs()
+                            Thread {
+                                val saved = synchronized(preferences) {
+                                    val previous = preferences.all["advisoryProfile"] as? String
+                                    try {
+                                        val committed = preferences.edit()
+                                            .putString("advisoryProfile", profileId)
+                                            .commit()
+                                        if (!committed) {
+                                            preferences.edit()
+                                                .putString("advisoryProfile", previous)
+                                                .apply()
+                                        }
+                                        committed
+                                    } catch (_: RuntimeException) {
+                                        false
+                                    }
+                                }
+                                runOnUiThread {
+                                    if (saved) {
+                                        result.success(null)
+                                    } else {
+                                        result.error("care_profile_write_failed", null, null)
+                                    }
+                                }
+                            }.start()
+                        }
+                    }
                     "getLocaleOverride" ->
                         result.success(
                             appStatePrefs().getString(
@@ -238,11 +287,34 @@ class MainActivity : FlutterActivity() {
             .setStreamHandler(BatteryStreamHandler(this))
     }
 
+    // A standalone preference: never read by monitoring or charging logic.
+    private fun careProfilePrefs() =
+        getSharedPreferences("battery_guard_smart_care", Context.MODE_PRIVATE)
+
     private fun appStatePrefs() =
         getSharedPreferences(
             "battery_guard_app_state",
             Context.MODE_PRIVATE,
         )
+
+    private fun writeChargeTestData(
+        result: MethodChannel.Result,
+        operation: (Context) -> Boolean,
+    ) {
+        val appContext = applicationContext
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        ChargeTestStore.writer.execute {
+            val saved = try {
+                operation(appContext)
+            } catch (_: Exception) {
+                false
+            }
+            main.post {
+                if (saved) result.success(null)
+                else result.error("charge_test_write_failed", null, null)
+            }
+        }
+    }
 
     private fun reliabilityStatus(): Map<String, Any> {
         val config = MonitoringPreferences.get(this)
@@ -278,8 +350,11 @@ class MainActivity : FlutterActivity() {
                 runtime.getLong("lastServiceStartAt", 0L),
             "lastServiceStopAt" to
                 runtime.getLong("lastServiceStopAt", 0L),
+            // Never reuse the old mixed polling/broadcast timestamp as an event.
             "lastBatteryEventAt" to
-                runtime.getLong("lastBatteryEventAt", 0L),
+                runtime.getLong("lastLiveBatteryEventAt", 0L),
+            "lastBatterySampleAt" to
+                runtime.getLong("lastBatterySampleAt", 0L),
             "lastStartFailureAt" to
                 runtime.getLong("lastStartFailureAt", 0L),
             "manufacturer" to
